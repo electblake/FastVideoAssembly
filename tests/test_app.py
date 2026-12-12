@@ -1,4 +1,5 @@
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -10,6 +11,69 @@ from PySide6.QtMultimedia import QMediaPlayer
 from fastvideoassembly import app
 from fastvideoassembly.assembly import Clip, RenderConfig
 from fastvideoassembly.classification import GPU_MODEL_ID
+
+
+def test_check_and_bypass_videos(controller, preview_source, tmp_path, qtbot, monkeypatch):
+    stalled = tmp_path / "stalled.mp4"
+    stalled.hardlink_to(preview_source)
+    controller.parallel_scanning.setChecked(False)
+    controller.add_paths([stalled, preview_source])
+    remove = controller.remove_failing_button
+    assert not remove.isEnabled()
+
+    class StalledProbe(app.QProcess):
+        def start(self, program, arguments):
+            if str(stalled) in arguments:
+                super().start(sys.executable, ["-c", "input()"])
+            else:
+                super().start(program, arguments)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "QProcess", StalledProbe)
+        controller.controls.create_button.click()
+        process = controller.active_scans.currentData()
+        qtbot.waitUntil(lambda: process.state() == app.QProcess.ProcessState.Running)
+        assert stalled.name in controller.active_scans.currentText()
+        controller.bypass_button.click()
+        assert remove.isEnabled() and remove.text() == "Remove Failing (1)"
+        qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
+    assert [clip.path for track in controller.assembler.tracks for clip in track] == [preview_source]
+    remove.click()
+    assert [clip.path for clip in controller.clips] == [preview_source]
+    assert stalled.is_file()
+
+    missing = tmp_path / "missing.mp4"
+    missing.touch()
+    damaged = tmp_path / "damaged.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-i", str(preview_source), "-c", "copy",
+        "-bsf:a", "noise=amount=1", str(damaged),
+    ], check=True)
+    controller.add_paths([missing, damaged])
+    missing.unlink()
+    controller.check_videos_button.click()
+    qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
+    assert remove.isEnabled() and remove.text() == "Remove Failing (2)"
+    missing.hardlink_to(preview_source)
+    controller.check_videos_button.click()
+    qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
+    assert remove.text() == "Remove Failing (1)"
+    remove.click()
+    assert [clip.path for clip in controller.clips] == [preview_source, missing]
+    assert damaged.is_file() and not remove.isEnabled()
+
+    controller.add_paths([stalled])
+    controller.parallel_scanning.setChecked(True)
+    controller.scan_threads.setValue(3)
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "QProcess", StalledProbe)
+        controller.check_videos_button.click()
+        controller.active_scans.setCurrentIndex(2)
+        controller.bypass_button.click()
+        remove.click()
+        assert not remove.isEnabled()
+        qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
+    assert [clip.path for clip in controller.clips] == [preview_source, missing]
 
 
 @pytest.mark.profile

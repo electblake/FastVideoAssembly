@@ -18,7 +18,6 @@ from time import monotonic
 
 import pyqtgraph as pg
 import qt_themes
-from ffmpeg.asyncio import FFmpeg
 from platformdirs import user_config_path
 from PySide6.QtCore import (
     QEvent,
@@ -139,6 +138,7 @@ class Application(QObject):
             )
         self.clips = []
         self.missing_sources = set()
+        self.failing_sources = set()
         self.pending = []
         self.loading = False
         self.running = False
@@ -301,6 +301,24 @@ class Application(QObject):
         self.clear_sources_button = QPushButton("Clear all")
         self.clear_sources_button.clicked.connect(self.clear)
         library_layout.addWidget(self.clear_sources_button)
+        check_row = QHBoxLayout()
+        self.check_videos_button = QPushButton("Check Videos")
+        self.check_videos_button.clicked.connect(partial(self.start_scan, True))
+        check_row.addWidget(self.check_videos_button)
+        self.remove_failing_button = QPushButton()
+        self.remove_failing_button.clicked.connect(lambda: self.remove_sources(self.failing_sources))
+        check_row.addWidget(self.remove_failing_button)
+        library_layout.addLayout(check_row)
+        self.active_scans = QComboBox()
+        self.active_scans.setAccessibleName("Active videos")
+        self.active_scans.setMinimumContentsLength(12)
+        self.active_scans.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.bypass_button = QPushButton("Bypass")
+        self.bypass_button.clicked.connect(self.bypass_video)
+        bypass_row = QHBoxLayout()
+        bypass_row.addWidget(self.active_scans, 1)
+        bypass_row.addWidget(self.bypass_button)
+        library_layout.addLayout(bypass_row)
         scan_row = QHBoxLayout()
         self.parallel_scanning = QCheckBox("Source scanning threads")
         self.parallel_scanning.setChecked(
@@ -313,7 +331,7 @@ class Application(QObject):
         )
         self.scan_threads.setAccessibleName("Source scanning threads")
         self.scan_threads.setToolTip(
-            "Number of concurrent FFprobe workers used when creating timelines."
+            "Maximum number of videos to scan or check at once."
         )
         self.parallel_scanning.toggled.connect(
             lambda enabled: self.settings.setValue("sources/parallel_scanning", enabled)
@@ -1129,17 +1147,24 @@ class Application(QObject):
         self.settings.sync()
 
     def create_timelines(self):
+        self.start_scan(False)
+
+    def start_scan(self, checking):
+        self.checking = checking
         self.scan_assembler = self.assembler
         if not self.controls.keep_logs.isChecked():
             self.log.clear()
         self.scan_stop_requested = False
-        self.pending = [clip.path for clip in self.clips if isinstance(clip, Source)]
+        self.pending = [
+            clip.path for clip in self.clips if checking or isinstance(clip, Source)
+        ]
         if not self.pending:
             self.rebalance()
             return
         self.scan_started = monotonic()
         self.scan_completed = 0
-        self.progress.setFormat("%v / %m videos scanned - 0.0 it/s")
+        self.scan_action = "checked" if checking else "scanned"
+        self.progress.setFormat(f"%v / %m videos {self.scan_action} - 0.0 it/s")
         self.progress.setRange(0, len(self.clips))
         self.progress.setValue(len(self.clips) - len(self.pending))
         self.scan_worker_count = (
@@ -1150,32 +1175,36 @@ class Application(QObject):
         self.probe_next()
 
     def probe_next(self):
-        if self.scan_stop_requested:
-            if not self.probing_paths:
-                self.loading = False
-                self.scan_stop_requested = False
-                self.window.statusBar().showMessage("Scanning stopped. Create Timelines to continue.")
-                self.log.appendPlainText("Scanning stopped. Create Timelines to continue.")
-                self.refresh()
-            return
-        if not self.pending and not self.probing_paths:
-            self.loading = False
-            self.scan_stop_requested = False
-            self.log.appendPlainText("Scanning completed")
-            self.rebalance()
-            return
-        while self.pending and len(self.probing_paths) < self.scan_worker_count:
+        while (self.pending and not self.scan_stop_requested
+               and len(self.probing_paths) < self.scan_worker_count):
             path = self.pending.pop(0)
-            command = (FFmpeg(self.ffprobe).option("v", "error")
-                       .option("show_streams").option("show_format").option("of", "json")
-                       .input(str(path)))
-            task = MediaTask(command, self)
-            self.probing_paths[task] = path
-            task.finished.connect(partial(self.probed, task))
-            task.stderr.connect(self.log.appendPlainText)
+            process = QProcess(self)
+            self.probing_paths[process] = path
+            self.active_scans.addItem(f"{path.name} ({path.parent})", process)
+            process.finished.connect(partial(self.probed, process))
             self.log_dock.show()
-            self.window.statusBar().showMessage(f"Scanning: {path.name}")
-            task.start()
+            if self.checking:
+                process.start(self.ffmpeg, [
+                    "-nostdin", "-v", "error", "-xerror", "-i", str(path),
+                    "-map", "0:v:0", "-c:v", "copy", "-map", "0:a?", "-f", "null", "-",
+                ])
+            else:
+                process.start(self.ffprobe, [
+                    "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path),
+                ])
+        if self.probing_paths:
+            return
+        self.loading = False
+        stopped = self.scan_stop_requested
+        self.scan_stop_requested = False
+        action = "Video check" if self.checking else "Scanning"
+        message = f"{action} stopped" if stopped else f"{action} completed"
+        self.log.appendPlainText(message)
+        if stopped or self.checking:
+            self.refresh()
+        else:
+            self.rebalance()
+        self.window.statusBar().showMessage(message)
 
     def stop_scanning(self):
         self.scan_stop_requested = True
@@ -1185,23 +1214,55 @@ class Application(QObject):
         self.update_enabled()
         self.probe_next()
 
-    def probed(self, task):
-        path = self.probing_paths.pop(task)
-        task.deleteLater()
-        if task.future.exception() is not None:
-            self.scan_stop_requested = True
-            self.probe_next()
-        clip = clip_from_probe(path, json.loads(task.future.result()))
-        index = next(i for i, source in enumerate(self.clips) if source.path == path)
-        if self.selected_clip == self.clips[index]:
-            self.selected_clip = clip
-        self.clips[index] = clip
-        self.update_source_item(self.source_items[path], clip)
-        self.save_active_state()
+    def cancel_scan(self, process):
+        # Release the worker slot immediately, before the OS reports termination.
+        process.finished.disconnect()
+        process.finished.connect(process.deleteLater)
+        process.kill()
+
+    def detach_scan(self, process):
+        self.active_scans.removeItem(self.active_scans.findData(process))
+        return self.probing_paths.pop(process)
+
+    def bypass_video(self):
+        process = self.active_scans.currentData()
+        self.cancel_scan(process)
+        self.finish_scan_item(process, "Bypassed")
+
+    def probed(self, process, exit_code, exit_status):
+        process.deleteLater()
+        errors = bytes(process.readAllStandardError()).decode()
+        if exit_code or exit_status == QProcess.ExitStatus.CrashExit or errors:
+            self.finish_scan_item(process, f"Exit {exit_code} {errors}")
+            return
+        if not self.checking:
+            path = self.probing_paths[process]
+            metadata = json.loads(bytes(process.readAllStandardOutput()))
+            if not any(stream["codec_type"] == "video" for stream in metadata["streams"]):
+                self.finish_scan_item(process, "No video stream")
+                return
+            clip = clip_from_probe(path, metadata)
+            index = self.library.indexOfTopLevelItem(self.source_items[path])
+            if self.selected_clip == self.clips[index]:
+                self.selected_clip = clip
+            self.clips[index] = clip
+            self.save_active_state()
+        self.finish_scan_item(process, "")
+
+    def finish_scan_item(self, process, failure):
+        path = self.detach_scan(process)
+        if failure:
+            self.failing_sources.add(path)
+            self.log.appendPlainText(f"{path}: {failure}")
+        elif self.checking:
+            self.failing_sources.discard(path)
+        item = self.source_items[path]
+        self.update_source_item(item, self.clips[self.library.indexOfTopLevelItem(item)])
+        self.update_failure_count()
         self.progress.setValue(self.progress.value() + 1)
         self.scan_completed += 1
         rate = self.scan_completed / (monotonic() - self.scan_started)
-        self.progress.setFormat(f"%v / %m videos scanned - {rate:.1f} it/s")
+        self.progress.setFormat(f"%v / %m videos {self.scan_action} - {rate:.1f} it/s")
         self.probe_next()
 
     def clear(self):
@@ -1265,17 +1326,23 @@ class Application(QObject):
         self.finish_timeline_edit()
 
     def rebalance(self):
-        self.scan_assembler.rebalance(self.clips)
+        self.scan_assembler.rebalance([
+            clip for clip in self.clips
+            if isinstance(clip, Clip) and clip.path not in self.failing_sources
+        ])
         self.save_active_state()
         self.refresh()
         self.window.statusBar().showMessage("Ready")
 
     def update_source_item(self, item, source):
         item.setData(0, Qt.ItemDataRole.UserRole, source)
+        name = source.path.name
+        item.setText(0, f"Failing: {name}" if source.path in self.failing_sources else name)
         if isinstance(source, Clip):
             item.setText(1, "Landscape" if source.landscape else "Vertical")
 
     def refresh(self):
+        self.failing_sources.intersection_update(source.path for source in self.clips)
         self.update_missing_sources()
         self.update_project_from_folder()
         selected_paths = {source.path for source in self.selected_clips}
@@ -1284,7 +1351,7 @@ class Application(QObject):
         self.library.clear()
         self.source_items = {}
         for source in self.clips:
-            item = QTreeWidgetItem([source.path.name, ""])
+            item = QTreeWidgetItem()
             item.setToolTip(0, str(source.path))
             item.setToolTip(1, str(source.path))
             self.update_source_item(item, source)
@@ -1493,7 +1560,19 @@ class Application(QObject):
     def remove_selected_clip(self):
         self.remove_sources({source.path for source in self.selected_clips})
 
+    def update_failure_count(self):
+        self.remove_failing_button.setText(f"Remove Failing ({len(self.failing_sources)})")
+        self.remove_failing_button.setEnabled(bool(self.failing_sources) and not self.running)
+
     def remove_sources(self, paths):
+        if self.loading:
+            self.pending = [path for path in self.pending if path not in paths]
+            for process, path in list(self.probing_paths.items()):
+                if path in paths:
+                    self.cancel_scan(process)
+                    self.detach_scan(process)
+            self.progress.setRange(0, len(self.clips) - len(paths))
+            self.progress.setValue(self.progress.maximum() - len(self.pending) - len(self.probing_paths))
         self.clips = [clip for clip in self.clips if clip.path not in paths]
         for assembler in self.assemblers:
             assembler.tracks = [
@@ -1502,6 +1581,8 @@ class Application(QObject):
             ]
         self.selected_clip = None
         self.finish_timeline_edit()
+        if self.loading:
+            self.probe_next()
 
     def update_missing_sources(self):
         self.missing_sources = {clip.path for clip in self.clips if not clip.path.is_file()}
@@ -1604,6 +1685,10 @@ class Application(QObject):
         self.controls.remove_button.setEnabled(removable)
         self.controls.select_none_button.setEnabled(removable)
         self.remove_sources_button.setEnabled(removable)
+        self.check_videos_button.setEnabled(idle and bool(self.clips))
+        self.active_scans.setVisible(self.loading)
+        self.bypass_button.setVisible(self.loading)
+        self.update_failure_count()
         self.remove_missing_button.setEnabled(idle and bool(self.missing_sources))
         self.clear_sources_button.setEnabled(idle and bool(self.clips))
         self.parallel_scanning.setEnabled(idle)

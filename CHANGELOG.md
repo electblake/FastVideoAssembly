@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added Check Videos to find missing files and audio decoding errors, and Remove Failing to remove flagged entries without deleting files.
+- Added Bypass to skip a stalled video during timeline scanning or video checks and flag it for removal.
+
 ### Fixed
 
 - Kept the Windows startup terminal hidden unless launched with `--debug` to show Qt Multimedia and FFmpeg diagnostics.
