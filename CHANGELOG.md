@@ -2,10 +2,19 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
 ### Added
 
+- Added Grid Assembly for landscape and square videos. Choose 2–6 rows and columns, edit timelines in their output cells, and export selected divisions. Grid and Column Assembly keep separate arrangements.
+- Added `{aspect-ratio}`, `{aspect}`, and `{ratio}` to export filename templates. They insert `Vertical` for columns and `Landscape` for grids.
 - Added Check Videos to find missing files and audio decoding errors, and Remove Failing to remove flagged entries without deleting files.
 - Added Bypass to skip a stalled video during timeline scanning or video checks and flag it for removal.
+
+### Changed
+
+- Source videos now shows filenames and scanned aspect ratios. Hover over a filename to see its full path. Completed scans are saved even if you stop early.
+- Aligned the Timelines and Clips controls in two columns and added the selected application icon to the menu bar.
 
 ### Fixed
 
