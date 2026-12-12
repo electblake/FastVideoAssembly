@@ -94,6 +94,7 @@ class ThreeColumnAssembly(QWidget):
         timelines_layout = QVBoxLayout(self.timelines_group)
         ordering_buttons = QGridLayout()
         timelines_layout.addLayout(ordering_buttons)
+        timelines_layout.addStretch()
         self.balance_button = QPushButton("Shortest First")
         self.balance_button.clicked.connect(controller.sort_timelines)
         ordering_buttons.addWidget(self.balance_button, 0, 0)
@@ -132,11 +133,12 @@ class ThreeColumnAssembly(QWidget):
         )
         self.sticky_timeline_selections.toggled.connect(controller.set_sticky_timeline_selections)
         timelines_layout.addWidget(self.sticky_timeline_selections)
-        selection_groups.addWidget(self.timelines_group)
+        selection_groups.addWidget(self.timelines_group, 1)
         self.clips_group = QGroupBox("Clips (0)")
         clips_layout = QVBoxLayout(self.clips_group)
         clip_buttons = QGridLayout()
         clips_layout.addLayout(clip_buttons)
+        clips_layout.addStretch()
         self.forward_button = QPushButton("Move Forward")
         self.forward_button.clicked.connect(lambda: controller.move_selected_clips("forward"))
         self.backward_button = QPushButton("Move Backward")
@@ -155,11 +157,20 @@ class ThreeColumnAssembly(QWidget):
                 self.backward_button,
                 self.start_button,
                 self.end_button,
+                self.select_none_button,
+                self.remove_button,
             )
         ):
-            clip_buttons.addWidget(button, 0, index)
-        clip_buttons.addWidget(self.select_none_button, 1, 0, 1, 2)
-        clip_buttons.addWidget(self.remove_button, 1, 2, 1, 2)
+            clip_buttons.addWidget(button, index // 2, index % 2)
+        grids = (ordering_buttons, clip_buttons)
+        column_width = max(
+            grid.itemAt(i).widget().minimumSizeHint().width()
+            for grid in grids for i in range(grid.count())
+        )
+        for grid in grids:
+            for column in range(2):
+                grid.setColumnMinimumWidth(column, column_width)
+                grid.setColumnStretch(column, 1)
         self.sticky_clip_selections = QCheckBox("Sticky clip selections")
         self.sticky_clip_selections.setChecked(
             controller.settings.value("assembly/stickyClipSelections", True, type=bool)
@@ -169,7 +180,7 @@ class ThreeColumnAssembly(QWidget):
         )
         self.sticky_clip_selections.toggled.connect(controller.set_sticky_clip_selections)
         clips_layout.addWidget(self.sticky_clip_selections)
-        selection_groups.addWidget(self.clips_group)
+        selection_groups.addWidget(self.clips_group, 1)
         final_row = QGridLayout()
         final_row.addWidget(controller.combine, 0, 0)
         final_row.addWidget(QLabel("Columns"), 0, 1)
