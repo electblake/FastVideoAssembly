@@ -92,7 +92,7 @@ from .music_runtime import model_cache_path
 from .preview import Preview
 from .settings import NoProfileSettings
 from .styles.timeline import TimelineClipStyle, TimelineTrackStyle
-from .three_column import ThreeColumnAssembly, TimelineSegment
+from .three_column import AssemblyControls, AssemblyEditor, TimelineSegment
 from .timeline import CLIP_HEIGHT, CLIP_Y_OFFSET, TRACK_HEIGHT, clip_spans, move_clips
 from .updates import UpdateDialog
 
@@ -202,19 +202,24 @@ class Application(QObject):
             scanned[Path(path)] if Path(path) in scanned else Source(Path(path))
             for path in saved_sources
         ]
-        for index in range(self.settings.beginReadArray("assembly/timelines")):
-            self.settings.setArrayIndex(index)
-            self.assembler.tracks[index] = [
-                scanned[Path(path)]
-                for path in self.settings.value("paths", type=list)
-            ]
-        self.settings.endArray()
+        for assembler in self.assemblers:
+            for index in range(self.settings.beginReadArray(f"{assembler.key}/timelines")):
+                self.settings.setArrayIndex(index)
+                assembler.tracks[index] = [
+                    scanned[Path(path)]
+                    for path in self.settings.value("paths", type=list)
+                ]
+            self.settings.endArray()
         if minimize:
             self.window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
             self.window.setWindowState(self.window.windowState() | Qt.WindowState.WindowMinimized)
         self.refresh()
         if paths:
             self.add_paths(paths, initialize_project=not saved_sources)
+
+    @property
+    def assembler(self):
+        return self.assembler_tabs.currentWidget()
 
     def build_ui(self):
         file_menu = self.window.menuBar().addMenu("&File")
@@ -345,10 +350,19 @@ class Application(QObject):
         self.build_models_settings(view_menu)
 
         self.assembler_tabs = QTabWidget()
-        self.assembler = ThreeColumnAssembly(self)
+        self.column_assembly = AssemblyEditor(self, grid=False)
+        self.grid_assembly = AssemblyEditor(self, grid=True)
+        self.assemblers = (self.column_assembly, self.grid_assembly)
+        self.assembler_tabs.addTab(self.column_assembly, "Column Assembly")
+        self.assembler_tabs.addTab(self.grid_assembly, "Grid Assembly")
+        self.controls = AssemblyControls(self)
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.addWidget(self.assembler_tabs, 1)
+        layout.addWidget(self.controls)
+        self.window.setCentralWidget(central)
         self.audio_settings_changed()
-        self.assembler_tabs.addTab(self.assembler, "Column Assembly")
-        self.window.setCentralWidget(self.assembler_tabs)
+        self.assembler_tabs.currentChanged.connect(self.refresh)
         process_panel = QWidget()
         process_layout = QVBoxLayout(process_panel)
         self.progress = QProgressBar()
@@ -762,10 +776,11 @@ class Application(QObject):
         saved = RenderConfig(**{
             key: self.settings.value(f"render/{key}", value, type=type(value))
             for key, value in asdict(RenderConfig()).items()
-            if key not in ("audio_gains", "audio_muted")
+            if key not in ("audio_gains", "audio_muted", "rows", "columns", "width")
         })
         self.resolution.setCurrentIndex(
-            self.resolution.findData([saved.column_width * self.settings.value("assembly/columns", 3, type=int), saved.height])
+            # Each full-canvas preset has a unique height, including saved Column projects.
+            next(i for i in range(self.resolution.count()) if self.resolution.itemData(i)[1] == saved.height)
         )
         self.frame_rate.setCurrentIndex(self.frame_rate.findData(saved.fps))
         self.encoder.setCurrentIndex(self.encoder.findData(saved.encoder))
@@ -973,7 +988,7 @@ class Application(QObject):
     def audio_settings_changed(self):
         self.normalization.setEnabled(self.audio_codec.currentData() != "none")
         mode = self.normalization.currentText()
-        self.assembler.normalize_button.setEnabled(
+        self.controls.normalize_button.setEnabled(
             not self.loading and not self.running
             and self.audio_codec.currentData() != "none" and mode == "True Peak"
             and any(isinstance(clip, Clip) and clip.has_audio and str(clip.path) not in self.audio_muted
@@ -988,7 +1003,7 @@ class Application(QObject):
     def render_config(self):
         width, height = self.resolution.currentData()
         return RenderConfig(
-            width // self.assembler.columns.currentData(),
+            width,
             height,
             self.frame_rate.currentData(),
             self.encoder.currentData(),
@@ -1003,6 +1018,8 @@ class Application(QObject):
             self.qsv_scaling_mode.currentData(),
             dict(self.audio_gains),
             set(self.audio_muted),
+            rows=self.assembler.row_count,
+            columns=self.assembler.columns.currentData(),
         )
 
     def apply_filter_threads(self):
@@ -1013,7 +1030,7 @@ class Application(QObject):
         self.scaling_algorithm.setEnabled(self.scaler.currentData() in ("cpu", "cuda"))
         self.qsv_scaling_mode.setEnabled(self.scaler.currentData() == "qsv")
         for key, value in asdict(self.render_config()).items():
-            if key not in ("audio_gains", "audio_muted"):
+            if key not in ("audio_gains", "audio_muted", "rows", "columns", "width"):
                 self.settings.setValue(f"render/{key}", value)
         self.settings.setValue("render/combine", self.combine.isChecked())
         self.refresh()
@@ -1094,12 +1111,13 @@ class Application(QObject):
             self.settings.setValue("height", clip.height)
             self.settings.setValue("has_audio", clip.has_audio)
         self.settings.endArray()
-        self.settings.remove("assembly/timelines")
-        self.settings.beginWriteArray("assembly/timelines", len(self.assembler.tracks))
-        for index, track in enumerate(self.assembler.tracks):
-            self.settings.setArrayIndex(index)
-            self.settings.setValue("paths", [str(clip.path) for clip in track])
-        self.settings.endArray()
+        for assembler in self.assemblers:
+            self.settings.remove(f"{assembler.key}/timelines")
+            self.settings.beginWriteArray(f"{assembler.key}/timelines", len(assembler.tracks))
+            for index, track in enumerate(assembler.tracks):
+                self.settings.setArrayIndex(index)
+                self.settings.setValue("paths", [str(clip.path) for clip in track])
+            self.settings.endArray()
         self.settings.setValue("audio/measurements", json.dumps(self.normalization_cache))
         self.settings.setValue("audio/gains", json.dumps(self.audio_gains))
         self.settings.setValue("audio/muted", json.dumps(sorted(self.audio_muted)))
@@ -1107,7 +1125,8 @@ class Application(QObject):
         self.settings.sync()
 
     def create_timelines(self):
-        if not self.assembler.keep_logs.isChecked():
+        self.scan_assembler = self.assembler
+        if not self.controls.keep_logs.isChecked():
             self.log.clear()
         self.scan_stop_requested = False
         self.pending = [clip.path for clip in self.clips if isinstance(clip, Source)]
@@ -1182,30 +1201,16 @@ class Application(QObject):
         self.probe_next()
 
     def clear(self):
-        self.assembler.selected_timelines.clear()
+        for assembler in self.assemblers:
+            assembler.reset_tracks()
         self.selected_clip = None
         self.clips.clear()
-        self.assembler.tracks = [[] for _ in range(self.assembler.columns.currentData() * self.assembler.divisions.value())]
         self.save_active_state()
         self.progress.setRange(0, 1000)
         self.progress.setValue(0)
         self.progress.setFormat("%p%")
         self.window.statusBar().showMessage("Ready")
         self.refresh()
-
-    def divisions_changed(self, value):
-        self.assembler.selected_timelines.clear()
-        self.settings.setValue("assembly/divisions", value)
-        self.assembler.tracks = [[] for _ in range(self.assembler.columns.currentData() * value)]
-        self.save_active_state()
-        self.refresh()
-
-    def columns_changed(self):
-        self.assembler.selected_timelines.clear()
-        self.settings.setValue("assembly/columns", self.assembler.columns.currentData())
-        self.assembler.tracks = [[] for _ in range(self.assembler.columns.currentData() * self.assembler.divisions.value())]
-        self.render_settings_changed()
-        self.save_active_state()
 
     def set_sticky_clip_selections(self, checked):
         if not checked:
@@ -1216,11 +1221,13 @@ class Application(QObject):
         )
 
     def set_sticky_timeline_selections(self, checked):
-        if not checked and self.assembler.selected_timelines:
-            column = min(self.assembler.selected_timelines)
-            self.assembler.selected_timelines.intersection_update({column})
-            for index, background in enumerate(self.assembler.track_backgrounds):
-                TimelineTrackStyle.apply(background, index == column)
+        if not checked:
+            for assembler in self.assemblers:
+                if assembler.selected_timelines:
+                    column = min(assembler.selected_timelines)
+                    assembler.selected_timelines.intersection_update({column})
+                    for index, background in enumerate(assembler.track_backgrounds):
+                        TimelineTrackStyle.apply(background, index == column)
             self.update_enabled()
 
     def clear_timeline_selection(self):
@@ -1253,8 +1260,8 @@ class Application(QObject):
             random.shuffle(self.assembler.tracks[column])
         self.finish_timeline_edit()
 
-    def rebalance(self, longest_first=False):
-        self.assembler.rebalance(self.clips, longest_first=longest_first)
+    def rebalance(self):
+        self.scan_assembler.rebalance(self.clips)
         self.save_active_state()
         self.refresh()
         self.window.statusBar().showMessage("Ready")
@@ -1306,28 +1313,23 @@ class Application(QObject):
         self.assembler.track_backgrounds = []
         self.assembler.track_bounds = []
         offset = 0.0
-        columns = self.assembler.columns.currentData()
+        tracks_per_division = self.assembler.tracks_per_division
         heading_height = TRACK_HEIGHT / 2 - (CLIP_Y_OFFSET + CLIP_HEIGHT / 2)
         self.assembler.timeline.setMinimumHeight(
-            round(columns * (self.assembler.fontMetrics().height() + 8) / heading_height
+            round(tracks_per_division * (self.assembler.fontMetrics().height() + 8) / heading_height
                   + self.assembler.timeline.getAxis("bottom").height())
         )
-        for group_start in range(0, len(self.assembler.tracks), columns):
-            group_width = max(1, max(durations[group_start:group_start + columns]))
+        for group_start in range(0, len(self.assembler.tracks), tracks_per_division):
+            group_width = max(1, max(durations[group_start:group_start + tracks_per_division]))
             self.assembler.division_offsets.append(offset)
             division_heading = pg.TextItem(
-                f"Division {group_start // columns + 1}",
+                f"Division {group_start // tracks_per_division + 1}",
                 color=palette.text().color(), anchor=(0.5, 0.5),
             )
-            division_heading.setPos(offset + group_width / 2, columns - 0.35)
+            division_heading.setPos(offset + group_width / 2, tracks_per_division - 0.35)
             self.assembler.timeline.addItem(division_heading)
-            division = group_start // columns + 1
-            checkbox = QCheckBox()
-            checkbox.setAccessibleName(f"Render Division {division}")
-            checkbox.setChecked(self.settings.value(f"assembly/render_division_{division}", True, type=bool))
-            checkbox.toggled.connect(
-                lambda checked, division=division: self.settings.setValue(f"assembly/render_division_{division}", checked)
-            )
+            division = group_start // tracks_per_division + 1
+            checkbox = self.assembler.division_checkbox(division, self.settings)
             checkbox.toggled.connect(self.update_enabled)
             proxy = QGraphicsProxyWidget(division_heading)
             proxy.setWidget(checkbox)
@@ -1337,9 +1339,9 @@ class Application(QObject):
                 divider = pg.InfiniteLine(offset, angle=90, pen=pg.mkPen(palette.text().color(), width=2))
                 self.assembler.timeline.addItem(divider)
                 self.assembler.dividers.append(divider)
-            for column in range(group_start, group_start + columns):
+            for column in range(group_start, group_start + tracks_per_division):
                 track = self.assembler.tracks[column]
-                y = columns - 1 - column % columns
+                y = tracks_per_division - 1 - column % tracks_per_division
                 background = pg.BarGraphItem(x0=offset, width=group_width, y=y, height=TRACK_HEIGHT)
                 background.setZValue(-10)
                 TimelineTrackStyle.apply(background, column in self.assembler.selected_timelines)
@@ -1347,7 +1349,7 @@ class Application(QObject):
                 self.assembler.track_backgrounds.append(background)
                 self.assembler.track_bounds.append((column, offset, offset + group_width, y))
                 heading = pg.TextItem(
-                    f"{timeline_name(column)} - {len(track)} clips - {timestamp(durations[column])}",
+                    f"{self.assembler.track_name(column)} - {len(track)} clips - {timestamp(durations[column])}",
                     color=palette.text().color(), anchor=(0, 0.5),
                 )
                 heading.textItem.document().setDocumentMargin(8)
@@ -1358,10 +1360,10 @@ class Application(QObject):
                     start = offset + clip_start
                     duration = clip_end - clip_start
                     bar = TimelineSegment(
-                        self, column, number,
+                        self, self.assembler, column, number,
                         x0=start, width=duration, y=y + CLIP_Y_OFFSET, height=CLIP_HEIGHT,
                     )
-                    bar.setToolTip(f"{timeline_name(column)} - {clip.path.name} - {timestamp(duration)}")
+                    bar.setToolTip(f"{self.assembler.track_name(column)} - {clip.path.name} - {timestamp(duration)}")
                     self.assembler.timeline.addItem(bar)
                     self.assembler.segment_bars.append((clip, bar))
                     self.assembler.segment_bounds.append((column, start, start + duration, clip))
@@ -1370,7 +1372,7 @@ class Application(QObject):
                     label.setParentItem(bar)
                     label.setPos(start + duration / 2, y + CLIP_Y_OFFSET)
             offset += group_width
-        self.assembler.timeline.setYRange(-0.6, columns - 0.2, padding=0)
+        self.assembler.timeline.setYRange(-0.6, tracks_per_division - 0.2, padding=0)
         self.assembler.timeline.setXRange(0, offset, padding=0.02)
         self.select_clip(self.selected_clip, sync_source=False)
 
@@ -1457,12 +1459,15 @@ class Application(QObject):
         self.update_enabled()
 
     def remove_selected_clip(self):
-        paths = {source.path for source in self.selected_clips}
+        self.remove_sources({source.path for source in self.selected_clips})
+
+    def remove_sources(self, paths):
         self.clips = [clip for clip in self.clips if clip.path not in paths]
-        self.assembler.tracks = [
-            [clip for clip in track if clip.path not in paths]
-            for track in self.assembler.tracks
-        ]
+        for assembler in self.assemblers:
+            assembler.tracks = [
+                [clip for clip in track if clip.path not in paths]
+                for track in assembler.tracks
+            ]
         self.selected_clip = None
         self.finish_timeline_edit()
 
@@ -1475,13 +1480,7 @@ class Application(QObject):
 
     def remove_missing_sources(self):
         self.update_missing_sources()
-        self.clips = [clip for clip in self.clips if clip.path not in self.missing_sources]
-        self.assembler.tracks = [
-            [clip for clip in track if clip.path not in self.missing_sources]
-            for track in self.assembler.tracks
-        ]
-        self.selected_clip = None
-        self.finish_timeline_edit()
+        self.remove_sources(self.missing_sources)
 
     def move_selected_clips(self, target):
         selected = self.selected_clips
@@ -1494,15 +1493,15 @@ class Application(QObject):
         if self.running or self.loading or event.isAccepted() or event.button() != Qt.MouseButton.LeftButton:
             return
         point = self.assembler.timeline.getViewBox().mapSceneToView(event.scenePos())
-        columns = self.assembler.columns.currentData()
-        row = columns - 1 - round(point.y())
-        if row in range(columns) and abs(point.y() - (columns - 1 - row + CLIP_Y_OFFSET)) <= CLIP_HEIGHT / 2:
+        tracks_per_division = self.assembler.tracks_per_division
+        row = tracks_per_division - 1 - round(point.y())
+        if row in range(tracks_per_division) and abs(point.y() - (tracks_per_division - 1 - row + CLIP_Y_OFFSET)) <= CLIP_HEIGHT / 2:
             for column, start, end, clip in self.assembler.segment_bounds:
-                if column % columns == row and start <= point.x() < end:
+                if column % tracks_per_division == row and start <= point.x() < end:
                     item = self.source_items[clip.path]
                     self.library.blockSignals(True)
                     selected = not item.isSelected()
-                    if not self.assembler.sticky_clip_selections.isChecked():
+                    if not self.controls.sticky_clip_selections.isChecked():
                         self.library.clearSelection()
                         selected = True
                     self.library.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
@@ -1513,7 +1512,7 @@ class Application(QObject):
                     return
         for column, start, end, y in self.assembler.track_bounds:
             if start <= point.x() < end and abs(point.y() - y) <= TRACK_HEIGHT / 2:
-                if self.assembler.sticky_timeline_selections.isChecked():
+                if self.controls.sticky_timeline_selections.isChecked():
                     self.assembler.selected_timelines.symmetric_difference_update({column})
                 else:
                     self.assembler.selected_timelines.clear()
@@ -1531,37 +1530,38 @@ class Application(QObject):
             widget.setEnabled(idle)
         scanned = bool(self.clips) and all(isinstance(clip, Clip) for clip in self.clips)
         selected_count = len(self.assembler.selected_timelines)
-        self.assembler.timelines_group.setTitle(f"Timelines ({selected_count if selected_count else 'All'})")
-        self.assembler.select_no_timelines_button.setEnabled(idle and selected_count > 0)
-        self.assembler.balance_button.setEnabled(idle and scanned)
-        self.assembler.longest_button.setEnabled(idle and scanned)
-        self.assembler.shuffle_button.setEnabled(idle and scanned)
+        self.controls.timelines_group.setTitle(f"Timelines ({selected_count if selected_count else 'All'})")
+        self.controls.select_no_timelines_button.setEnabled(idle and selected_count > 0)
+        self.controls.balance_button.setEnabled(idle and scanned)
+        self.controls.longest_button.setEnabled(idle and scanned)
+        self.controls.shuffle_button.setEnabled(idle and scanned)
         self.music_panel.setEnabled(idle)
         self.models_panel.setEnabled(idle)
-        self.assembler.classify_timelines_button.setEnabled(idle and any(
+        self.controls.classify_timelines_button.setEnabled(idle and any(
             clip.has_audio for index in self.target_timelines for clip in self.assembler.tracks[index]))
-        self.assembler.classification_stop_button.setEnabled(
+        self.controls.classification_stop_button.setEnabled(
             self.running and self.classifying_music and self.classification_timer.isActive())
-        self.assembler.normalization_stop_button.setEnabled(self.running and self.normalizing_audio)
-        self.assembler.create_button.setEnabled(idle and bool(self.clips))
-        self.assembler.scan_stop_button.setEnabled(self.loading and not self.scan_stop_requested)
-        self.assembler.export_button.setEnabled(idle and all(self.assembler.tracks)
+        self.controls.normalization_stop_button.setEnabled(self.running and self.normalizing_audio)
+        self.controls.create_button.setEnabled(idle and bool(self.clips))
+        self.controls.scan_stop_button.setEnabled(self.loading and not self.scan_stop_requested)
+        self.controls.export_button.setEnabled(idle and all(self.assembler.tracks)
                                                 and any(box.isChecked() for box in self.assembler.division_checkboxes)
-                                                and (self.combine.isChecked() or self.assembler.render_timelines.isChecked()))
-        for checkbox in self.assembler.division_checkboxes:
-            checkbox.setEnabled(idle)
-        self.assembler.stop_button.setEnabled(self.running and
+                                                and (self.combine.isChecked() or self.controls.render_timelines.isChecked()))
+        for assembler in self.assemblers:
+            for checkbox in assembler.division_checkboxes:
+                checkbox.setEnabled(idle)
+        self.controls.stop_button.setEnabled(self.running and
                                              (not self.classifying_music or self.classification_timer.isActive()))
         self.render_panel.setEnabled(idle)
         self.combine.setEnabled(idle)
-        self.assembler.render_timelines.setEnabled(idle)
-        self.assembler.remove_timelines.setEnabled(idle and self.combine.isChecked()
-                                                  and self.assembler.render_timelines.isChecked())
+        self.controls.render_timelines.setEnabled(idle)
+        self.controls.remove_timelines.setEnabled(idle and self.combine.isChecked()
+                                                  and self.controls.render_timelines.isChecked())
         self.audio_panel.setEnabled(idle)
         self.preview.audio_controls.setEnabled(
             idle and isinstance(self.selected_clip, Clip) and self.selected_clip.has_audio
         )
-        self.assembler.normalize_button.setEnabled(
+        self.controls.normalize_button.setEnabled(
             idle and self.audio_codec.currentData() != "none"
             and self.normalization.currentText() == "True Peak"
             and any(isinstance(clip, Clip) and clip.has_audio and str(clip.path) not in self.audio_muted
@@ -1570,26 +1570,28 @@ class Application(QObject):
         self.output_panel.setEnabled(idle)
         self.library.setEnabled(idle)
         removable = idle and bool(self.library.selectedItems())
-        self.assembler.remove_button.setEnabled(removable)
-        self.assembler.select_none_button.setEnabled(removable)
+        self.controls.remove_button.setEnabled(removable)
+        self.controls.select_none_button.setEnabled(removable)
         self.remove_sources_button.setEnabled(removable)
         self.remove_missing_button.setEnabled(idle and bool(self.missing_sources))
         self.clear_sources_button.setEnabled(idle and bool(self.clips))
         self.parallel_scanning.setEnabled(idle)
         self.scan_threads.setEnabled(idle)
-        self.assembler.divisions.setEnabled(idle)
-        self.assembler.columns.setEnabled(idle)
+        for assembler in self.assemblers:
+            assembler.divisions.setEnabled(idle)
+            assembler.columns.setEnabled(idle)
+        self.grid_assembly.rows.setEnabled(idle)
         selected = self.selected_clips
         count = sum(clip in selected for track in self.assembler.tracks for clip in track)
-        self.assembler.clips_group.setTitle(f"Clips ({count})")
+        self.controls.clips_group.setTitle(f"Clips ({count})")
         earlier = idle and any(track[i] in selected and track[i - 1] not in selected
                                for track in self.assembler.tracks for i in range(1, len(track)))
         later = idle and any(track[i] in selected and track[i + 1] not in selected
                              for track in self.assembler.tracks for i in range(len(track) - 1))
-        self.assembler.forward_button.setEnabled(later)
-        self.assembler.start_button.setEnabled(earlier)
-        self.assembler.backward_button.setEnabled(earlier)
-        self.assembler.end_button.setEnabled(later)
+        self.controls.forward_button.setEnabled(later)
+        self.controls.start_button.setEnabled(earlier)
+        self.controls.backward_button.setEnabled(earlier)
+        self.controls.end_button.setEnabled(later)
 
     def choose_export(self):
         self.update_missing_sources()
@@ -1606,6 +1608,14 @@ class Application(QObject):
     def source_audio_key(self, clip):
         stat = clip.path.stat()
         return [str(clip.path.resolve()), stat.st_size, stat.st_mtime_ns, clip.duration]
+
+    def mix_cache_key(self, tracks, config):
+        return json.dumps([
+            "mix-v5", self.controls.render_timelines.isChecked(), config.audio_codec, config.fps,
+            [[self.source_audio_key(clip) + [clip.has_audio, clip_duration(clip, config),
+              config.audio_gains.get(str(clip.path)), str(clip.path) in config.audio_muted]
+              for clip in track] for track in tracks],
+        ])
 
     def normalize_audio(self):
         self.export_directory = tempfile.TemporaryDirectory(prefix="fastvideoassembly-")
@@ -1627,19 +1637,14 @@ class Application(QObject):
                 self.measurement_cache_keys[index] = cache_key
                 self.export_jobs.append((clip.path, clip.duration, peak_measurement_arguments(clip)))
         config = self.render_config()
-        columns = self.assembler.columns.currentData()
+        tracks_per_division = self.assembler.tracks_per_division
         graph_root = Path(self.export_directory.name)
         if self.combine.isChecked():
             for division, checkbox in enumerate(self.assembler.division_checkboxes):
-                tracks = self.assembler.tracks[division * columns:(division + 1) * columns]
+                tracks = self.assembler.tracks[division * tracks_per_division:(division + 1) * tracks_per_division]
                 if not checkbox.isChecked() or not all(tracks):
                     continue
-                cache_key = json.dumps([
-                    "mix-v4", self.assembler.render_timelines.isChecked(), config.audio_codec, config.fps,
-                    [[self.source_audio_key(clip) + [clip.has_audio, clip_duration(clip, config),
-                      config.audio_gains.get(str(clip.path)), str(clip.path) in config.audio_muted]
-                      for clip in track] for track in tracks],
-                ])
+                cache_key = self.mix_cache_key(tracks, config)
                 if not any(clip.has_audio and str(clip.path) not in config.audio_muted
                            for track in tracks for clip in track):
                     continue
@@ -1661,7 +1666,7 @@ class Application(QObject):
         self.export_index = 0
         self.stop_requested = False
         self.progress.setValue(0)
-        if not self.assembler.keep_logs.isChecked():
+        if not self.controls.keep_logs.isChecked():
             self.log.clear()
         for path, peak in self.audio_peaks.items():
             self.log.appendPlainText(f"Reusing saved audio measurement {path}: true peak {peak} dBTP")
@@ -1682,24 +1687,24 @@ class Application(QObject):
     def start_export(self, output):
         self.normalizing_audio = False
         count = len(self.assembler.tracks)
-        columns_per_division = self.assembler.columns.currentData()
+        tracks_per_division = self.assembler.tracks_per_division
         division_starts = [
-            index * columns_per_division
+            index * tracks_per_division
             for index, checkbox in enumerate(self.assembler.division_checkboxes) if checkbox.isChecked()
         ]
         columns = [output.with_name(f"{output.stem}_{timeline_name(index)}.mp4") for index in range(count)]
         finals = [
             output.with_name(f"{output.stem}_FINAL{suffix}.mp4")
-            for suffix in ([""] if count == columns_per_division else [
-                "_" + "".join(timeline_name(index) for index in range(start, start + columns_per_division))
-                for start in range(0, count, columns_per_division)
+            for suffix in ([""] if count == tracks_per_division else [
+                "_" + "".join(timeline_name(index) for index in range(start, start + tracks_per_division))
+                for start in range(0, count, tracks_per_division)
             ])
         ]
-        render_timelines = self.assembler.render_timelines.isChecked()
+        render_timelines = self.controls.render_timelines.isChecked()
         targets = (
-            [columns[index] for start in division_starts for index in range(start, start + columns_per_division)]
+            [columns[index] for start in division_starts for index in range(start, start + tracks_per_division)]
             if render_timelines else []
-        ) + ([finals[start // columns_per_division] for start in division_starts] if self.combine.isChecked() else [])
+        ) + ([finals[start // tracks_per_division] for start in division_starts] if self.combine.isChecked() else [])
         existing = [path for path in targets if path.exists()]
         self.replace_outputs = set()
         if existing:
@@ -1721,6 +1726,7 @@ class Application(QObject):
         self.export_directory = tempfile.TemporaryDirectory(prefix="fastvideoassembly-")
         graph_root = Path(self.export_directory.name)
         config = self.render_config()
+        self.export_config = config
         self.export_jobs = []
         self.export_groups = []
         self.measurement_keys = {}
@@ -1734,7 +1740,7 @@ class Application(QObject):
         self.column_cleanup = {}
         for division_start in division_starts:
             division_group_start = len(self.export_jobs)
-            for index in range(division_start, division_start + columns_per_division):
+            for index in range(division_start, division_start + tracks_per_division):
                 track, path = self.assembler.tracks[index], columns[index]
                 group_start = len(self.export_jobs)
                 graph_path = graph_root / f"column{index}.ffgraph"
@@ -1763,21 +1769,16 @@ class Application(QObject):
                         path, durations[index],
                         partial(column_arguments, track, path, graph_path, config, self.audio_peaks),
                     ))
-                    self.export_groups.append((f"Division {division_start // columns_per_division + 1} - {timeline_name(index)}", group_start, len(self.export_jobs)))
+                    self.export_groups.append((f"Division {division_start // tracks_per_division + 1} - {timeline_name(index)}", group_start, len(self.export_jobs)))
             if self.combine.isChecked():
-                output = finals[division_start // columns_per_division]
-                group_columns = columns[division_start:division_start + columns_per_division]
-                duration = max(durations[division_start:division_start + columns_per_division])
+                output = finals[division_start // tracks_per_division]
+                group_columns = columns[division_start:division_start + tracks_per_division]
+                duration = max(durations[division_start:division_start + tracks_per_division])
                 group_start = len(self.export_jobs) if render_timelines else division_group_start
-                group_tracks = self.assembler.tracks[division_start:division_start + columns_per_division]
-                graph_path = graph_root / f"composition{division_start // columns_per_division}.ffgraph"
+                group_tracks = self.assembler.tracks[division_start:division_start + tracks_per_division]
+                graph_path = graph_root / f"composition{division_start // tracks_per_division}.ffgraph"
                 if config.audio_codec != "none" and config.normalization == "True Peak":
-                    cache_key = json.dumps([
-                        "mix-v4", render_timelines, config.audio_codec, config.fps,
-                        [[self.source_audio_key(clip) + [clip.has_audio, clip_duration(clip, config),
-                          config.audio_gains.get(str(clip.path)), str(clip.path) in config.audio_muted]
-                          for clip in track] for track in group_tracks],
-                    ])
+                    cache_key = self.mix_cache_key(group_tracks, config)
                     if not any(clip.has_audio and str(clip.path) not in config.audio_muted
                                for track in group_tracks for clip in track):
                         self.audio_peaks[output] = -math.inf
@@ -1817,13 +1818,13 @@ class Application(QObject):
                                        graph_root / f"division{division_start}.ffconcat", config, self.audio_peaks)
                         self.column_cleanup[len(self.export_jobs)] = segment_paths
                 self.export_jobs.append((output, duration, args))
-                if render_timelines and self.assembler.remove_timelines.isChecked():
+                if render_timelines and self.controls.remove_timelines.isChecked():
                     self.column_cleanup[len(self.export_jobs) - 1] = group_columns
-                self.export_groups.append((f"Division {division_start // columns_per_division + 1} - " + ("FINAL" if count == columns_per_division else "FINAL " + "".join(timeline_name(i) for i in range(division_start, division_start + columns_per_division))), group_start, len(self.export_jobs)))
+                self.export_groups.append((f"Division {division_start // tracks_per_division + 1} - " + ("FINAL" if count == tracks_per_division else "FINAL " + "".join(timeline_name(i) for i in range(division_start, division_start + tracks_per_division))), group_start, len(self.export_jobs)))
         self.export_index = 0
         self.stop_requested = False
         self.progress.setValue(0)
-        if not self.assembler.keep_logs.isChecked():
+        if not self.controls.keep_logs.isChecked():
             self.log.clear()
         for path, peak in self.audio_peaks.items():
             self.log.appendPlainText(f"Reusing saved audio measurement {path}: true peak {peak} dBTP")
@@ -1851,8 +1852,8 @@ class Application(QObject):
         if callable(args) and not measuring:
             if (
                 args.func in (composition_arguments, division_arguments)
-                and self.render_config().audio_codec != "none"
-                and self.render_config().normalization == "True Peak"
+                and self.export_config.audio_codec != "none"
+                and self.export_config.normalization == "True Peak"
             ):
                 args = args(peak=self.audio_peaks[path])
             else:

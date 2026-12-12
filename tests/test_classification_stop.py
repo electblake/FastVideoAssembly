@@ -14,7 +14,7 @@ def test_timeline_classification_stop_interrupts_worker(controller, preview_sour
     controller.clips = [clip]
     controller.assembler.tracks = [[clip], [], []]
     controller.refresh()
-    stop = controller.assembler.classification_stop_button
+    stop = controller.controls.classification_stop_button
     assert not stop.isEnabled()
     start = controller.classification_process.start
 
@@ -26,7 +26,7 @@ def test_timeline_classification_stop_interrupts_worker(controller, preview_sour
         )])
 
     monkeypatch.setattr(controller.classification_process, "start", worker)
-    controller.assembler.classify_timelines_button.click()
+    controller.controls.classify_timelines_button.click()
     qtbot.waitUntil(lambda: controller.classification_completed == 1)
     assert stop.isEnabled()
     stop.click()
@@ -47,12 +47,12 @@ def test_stop_during_classification_preparation(controller, preview_source, monk
 
     def source_key(clip):
         processed.append(clip)
-        QTimer.singleShot(0, controller.assembler.classification_stop_button.click)
+        QTimer.singleShot(0, controller.controls.classification_stop_button.click)
         return key(clip)
 
     monkeypatch.setattr(controller, "source_audio_key", source_key)
-    controller.assembler.classify_timelines_button.click()
-    assert controller.assembler.classification_stop_button.isEnabled()
+    controller.controls.classify_timelines_button.click()
+    assert controller.controls.classification_stop_button.isEnabled()
     qtbot.waitUntil(lambda: not controller.running)
     assert 0 < len(processed) < len(clips)
     assert not controller.classification_prepare_timer.isActive()
@@ -71,15 +71,15 @@ def test_stop_before_first_classification_result(controller, preview_source, mon
     def worker(program, arguments):
         start(sys.executable, ["-c", "import time; time.sleep(60)"])
         if during_start:
-            controller.assembler.classification_stop_button.click()
+            controller.controls.classification_stop_button.click()
 
     monkeypatch.setattr(controller.classification_process, "start", worker)
-    controller.assembler.classify_timelines_button.click()
+    controller.controls.classify_timelines_button.click()
     if not during_start:
         qtbot.waitUntil(lambda: controller.classification_process.processId() != 0)
-        assert controller.assembler.classification_stop_button.isEnabled()
-        controller.assembler.classification_stop_button.click()
+        assert controller.controls.classification_stop_button.isEnabled()
+        controller.controls.classification_stop_button.click()
     qtbot.waitUntil(lambda: not controller.running)
     assert controller.classification_completed == 0
     assert controller.window.statusBar().currentMessage() == "Audio Classification stopped"
-    assert not controller.assembler.classification_stop_button.isEnabled()
+    assert not controller.controls.classification_stop_button.isEnabled()

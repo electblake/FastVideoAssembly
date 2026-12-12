@@ -12,6 +12,8 @@ from fastvideoassembly.assembly import (
     balance,
     clip_duration,
     clip_from_probe,
+    column_arguments,
+    composition_arguments,
     division_arguments,
     video_paths,
 )
@@ -163,7 +165,8 @@ def media(tmp_path):
                 "-f",
                 "lavfi",
                 "-i",
-                f"color=c={color}:s=60x120:r=30:d={duration}",
+                (f"color=c=black:s=240x120:r=30:d={duration},drawbox=x=56:y=0:w=128:h=120:c=red:t=fill"
+                 if name == "red" else f"color=c={color}:s=60x120:r=30:d={duration}"),
                 "-c:v",
                 "libx264",
                 "-pix_fmt",
@@ -172,7 +175,7 @@ def media(tmp_path):
             ],
             check=True,
         )
-        clips.append(Clip(path, duration, 60, 120))
+        clips.append(Clip(path, duration, 240 if name == "red" else 60, 120))
     return clips
 
 
@@ -182,7 +185,7 @@ def test_render_column_positions_order_center_fill_and_final_frame_hold(
     red, green, blue, yellow = media
     tracks = [[red, yellow], [green], [blue]]
     output = tmp_path / "assembled.mp4"
-    config = RenderConfig(column_width=64, height=120, encoder="libx264")
+    config = RenderConfig(width=192, height=120, encoder="libx264")
     args = division_arguments(tracks, 1.2, output, tmp_path / "graph.txt", config, {})
     subprocess.run(["ffmpeg", *args], check=True, capture_output=True)
     result = subprocess.run(
@@ -245,6 +248,39 @@ def test_render_column_positions_order_center_fill_and_final_frame_hold(
     second = subprocess.run(["ffmpeg", *args], check=False, capture_output=True)
     assert b"already exists" in second.stderr
     assert output.read_bytes() == existing
+
+    grid = RenderConfig(width=128, height=120, rows=2, columns=2, encoder="libx264")
+    cells = [[red], [green], [blue], [green, yellow]]
+    interims = []
+    for index, track in enumerate(cells):
+        path = tmp_path / f"cell{index}.mp4"
+        args = column_arguments(track, path, tmp_path / f"cell{index}.txt", grid)
+        subprocess.run(["ffmpeg", *args], check=True, capture_output=True)
+        interims.append(path)
+    for mode in ("direct", "interim"):
+        final = tmp_path / f"{mode}.mp4"
+        graph = tmp_path / f"{mode}.txt"
+        args = (division_arguments(cells, 1.2, final, graph, grid, {}) if mode == "direct"
+                else composition_arguments(interims, 1.2, final, graph, grid))
+        subprocess.run(["ffmpeg", *args], check=True, capture_output=True)
+        info = json.loads(subprocess.run(
+            ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(final)],
+            check=True, capture_output=True,
+        ).stdout)
+        video, audio = info["streams"]
+        assert (video["width"], video["height"], audio["codec_name"]) == (128, 120, "aac")
+        assert float(info["format"]["duration"]) == pytest.approx(1.2, abs=0.05)
+        frame = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", "1.1", "-i", str(final), "-frames:v", "1",
+             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+            check=True, capture_output=True,
+        ).stdout
+        for x, y, color in [
+            (2, 30, (255, 0, 0)), (32, 30, (255, 0, 0)), (61, 30, (255, 0, 0)),
+            (96, 30, (0, 255, 0)), (32, 90, (0, 0, 255)), (96, 90, (255, 255, 0)),
+        ]:
+            offset = (y * 128 + x) * 3
+            assert tuple(frame[offset:offset + 3]) == pytest.approx(color, abs=15)
 
 
 def test_normalization_levels_and_silence(tmp_path, measure):

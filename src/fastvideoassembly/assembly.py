@@ -1,4 +1,4 @@
-"""Video metadata, balanced ordering, and the column FFmpeg composition."""
+"""Video metadata, balanced ordering, and FFmpeg composition."""
 
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
@@ -101,7 +101,7 @@ def balance(clips, longest_first=False, track_count=3):
 
 @dataclass(frozen=True)
 class RenderConfig:
-    column_width: int = 640
+    width: int = 1920
     height: int = 1080
     fps: str = "30"
     encoder: str = "hevc_nvenc"
@@ -116,6 +116,34 @@ class RenderConfig:
     qsv_scaling_mode: str = "hq"
     audio_gains: dict = field(default_factory=dict)
     audio_muted: set = field(default_factory=set)
+    rows: int = 1
+    columns: int = 3
+
+    @property
+    def cell_width(self):
+        return self.width // self.columns
+
+    @property
+    def cell_height(self):
+        return self.height // self.rows
+
+    def stacking_filter(self):
+        count = self.rows * self.columns
+        inputs = "".join(f"[column{i}]" for i in range(count))
+        if self.rows == 1:
+            return f"{inputs}hstack=inputs={count}[output]"
+        offsets = "|".join(
+            f"{column * self.cell_width}_{row * self.cell_height}"
+            for row in range(self.rows) for column in range(self.columns)
+        )
+        return f"{inputs}xstack=inputs={count}:layout={offsets}[output]"
+
+    def cell_filter(self):
+        return (
+            f"{self.decoded_frames_filter(scaling=True)}{self.scaling_filter()}"
+            f"crop={self.cell_width}:{self.cell_height}:(iw-ow)/2:(ih-oh)/2,"
+            f"fps={self.fps}:start_time=0,format={self.pixel_format},setsar=1,"
+        )
 
     def source_audio_filter(self, clip, peaks):
         if str(clip.path) in self.audio_muted:
@@ -161,7 +189,7 @@ class RenderConfig:
         return ""
 
     def scaling_filter(self):
-        width, height = self.column_width, self.height
+        width, height = self.cell_width, self.cell_height
         if self.scaler == "cpu":
             algorithm = {"nearest": "neighbor", "bilinear": "bilinear",
                          "bicubic": "bicubic", "lanczos": "lanczos"}[self.scaling_algorithm]
@@ -245,9 +273,7 @@ def column_arguments(track, output, graph_path, config, peaks=None):
         args += ["-threads", "1", "-t", str(duration), "-i", str(clip.path)]
         filters.append(
             f"[{index}:v:0]setpts=PTS-STARTPTS,"
-            f"{config.decoded_frames_filter(scaling=True)}{config.scaling_filter()}"
-            f"crop={config.column_width}:{config.height}:(iw-ow)/2:(ih-oh)/2,"
-            f"fps={config.fps}:start_time=0,format={config.pixel_format},setsar=1,"
+            f"{config.cell_filter()}"
             f"tpad=stop_mode=clone:stop=-1,trim=duration={duration},"
             f"setpts=PTS-STARTPTS[v{index}]"
         )
@@ -293,8 +319,8 @@ def composition_arguments(columns, duration, output, graph_path, config, peak=No
             f"setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=-1[column{index}]"
         )
         if config.audio_codec != "none":
-            filters.append(f"[{index}:a:0]asetpts=PTS-STARTPTS[audio{index}]")
-    filters.append("".join(f"[column{i}]" for i in range(len(columns))) + f"hstack=inputs={len(columns)}[output]")
+            filters.append(f"[{index}:a:0]asetpts=PTS-STARTPTS,apad=whole_dur={duration}[audio{index}]")
+    filters.append(config.stacking_filter())
     if config.audio_codec != "none":
         filters.append(
             "".join(f"[audio{i}]" for i in range(len(columns)))
@@ -338,9 +364,7 @@ def division_arguments(tracks, duration, output, graph_path, config, peaks, peak
             if not (measure or audio_only):
                 filters.append(
                     f"[{index}:v:0]setpts=PTS-STARTPTS,"
-                    f"{config.decoded_frames_filter(scaling=True)}{config.scaling_filter()}"
-                    f"crop={config.column_width}:{config.height}:(iw-ow)/2:(ih-oh)/2,"
-                    f"fps={config.fps}:start_time=0,format={config.pixel_format},setsar=1,"
+                    f"{config.cell_filter()}"
                     f"tpad=stop_mode=clone:stop_duration={length},trim=duration={length},"
                     f"setpts=PTS-STARTPTS[v{index}]"
                 )
@@ -379,8 +403,10 @@ def division_arguments(tracks, duration, output, graph_path, config, peaks, peak
         filters.append(
             "".join(inputs) + f"concat=n={len(track)}:v={int(not (measure or audio_only))}:a={int(audio)}"
             + (f"[vcolumn{column}]" if not (measure or audio_only) else "")
-            + (f"[acolumn{column}]" if audio else "")
+            + (f"[track{column}]" if audio else "")
         )
+        if audio:
+            filters.append(f"[track{column}]apad=whole_dur={duration}[acolumn{column}]")
         if not (measure or audio_only):
             # Concat uses microsecond timestamps; align columns to a shared frame clock.
             filters.append(
@@ -388,8 +414,7 @@ def division_arguments(tracks, duration, output, graph_path, config, peaks, peak
                 f"tpad=stop_mode=clone:stop_duration={duration},trim=duration={duration}[column{column}]"
             )
     if not (measure or audio_only):
-        filters.append("".join(f"[column{i}]" for i in range(len(tracks)))
-                       + f"hstack=inputs={len(tracks)}[output]")
+        filters.append(config.stacking_filter())
     if audio:
         normalize = ("loudnorm=I=-14:TP=-1:LRA=50:linear=false:print_format=json" if measure
                      else normalization_filter(config.normalization, peak))

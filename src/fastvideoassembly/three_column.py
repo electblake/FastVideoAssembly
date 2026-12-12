@@ -1,4 +1,4 @@
-"""Column assembler tab; portrait eligibility is local to this assembler."""
+"""Timeline editors and shared assembly controls."""
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
@@ -11,20 +11,22 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
-from .assembly import balance
+from .assembly import balance, timeline_name
 from .timeline import TRACK_HEIGHT, move_clips
 
 
 class TimelineSegment(pg.BarGraphItem):
-    def __init__(self, controller, column, index, **options):
+    def __init__(self, controller, assembler, column, index, **options):
         super().__init__(**options)
         self.setFlag(self.GraphicsItemFlag.ItemClipsChildrenToShape)
         self.controller = controller
+        self.assembler = assembler
         self.column = column
         self.index = index
 
@@ -38,11 +40,10 @@ class TimelineSegment(pg.BarGraphItem):
             event.ignore()
             return
         event.accept()
-        assembler = controller.assembler
+        assembler = self.assembler
         timeline = assembler.timeline
         track = assembler.tracks[self.column]
-        y = assembler.columns.currentData() - 1 - self.column % assembler.columns.currentData()
-        _column, start, end, _y = assembler.track_bounds[self.column]
+        _column, start, end, y = assembler.track_bounds[self.column]
         if event.isStart():
             selected = controller.selected_clips
             controller.select_clip(track[self.index], sync_source=track[self.index] not in selected)
@@ -61,21 +62,40 @@ class TimelineSegment(pg.BarGraphItem):
                 controller.finish_timeline_edit()
 
 
-class ThreeColumnAssembly(QWidget):
-    def __init__(self, controller):
+class AssemblyEditor(QWidget):
+    def __init__(self, controller, *, grid):
         super().__init__()
+        self.grid = grid
+        self.key = "grid" if grid else "assembly"
+        settings = controller.settings
+        dimensions = QHBoxLayout()
+        if grid:
+            self.rows = QComboBox()
+            self.rows.setAccessibleName("Rows")
+            for number in range(2, 7):
+                self.rows.addItem(str(number), number)
+            self.rows.setCurrentIndex(self.rows.findData(settings.value("grid/rows", 2, type=int)))
+            dimensions.addWidget(QLabel("Rows"))
+            dimensions.addWidget(self.rows)
         self.columns = QComboBox()
-        self.columns.addItem("3", 3)
-        self.columns.addItem("4", 4)
-        self.columns.setCurrentIndex(self.columns.findData(controller.settings.value("assembly/columns", 3, type=int)))
+        for number in range(2, 7) if grid else (3, 4):
+            self.columns.addItem(str(number), number)
+        columns = settings.value(f"{self.key}/columns", 2 if grid else 3, type=int)
+        self.columns.setCurrentIndex(self.columns.findData(columns))
         self.columns.setAccessibleName("Columns")
         self.divisions = QSpinBox()
         self.divisions.setRange(1, 100)
-        self.divisions.setValue(controller.settings.value("assembly/divisions", 1, type=int))
+        self.divisions.setValue(settings.value(f"{self.key}/divisions", 1, type=int))
         self.divisions.setAccessibleName("Divisions")
-        self.tracks = [[] for _ in range(self.columns.currentData() * self.divisions.value())]
+        dimensions.addWidget(QLabel("Columns"))
+        dimensions.addWidget(self.columns)
+        dimensions.addWidget(QLabel("Divisions"))
+        dimensions.addWidget(self.divisions)
+        dimensions.addStretch()
         self.selected_timelines = set()
+        self.reset_tracks()
         self.division_checkboxes = []
+        self.render_divisions = {}
         layout = QVBoxLayout(self)
         self.timeline = pg.PlotWidget()
         self.timeline.setAccessibleName(
@@ -87,7 +107,73 @@ class ThreeColumnAssembly(QWidget):
         self.timeline.setMenuEnabled(False)
         self.timeline.hideButtons()
         self.timeline.scene().sigMouseClicked.connect(controller.timeline_clicked)
-        layout.addWidget(self.timeline, 1)
+        if grid:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(self.timeline)
+            layout.addWidget(scroll, 1)
+        else:
+            layout.addWidget(self.timeline, 1)
+        layout.addLayout(dimensions)
+
+        def resize_tracks():
+            settings.setValue(f"{self.key}/columns", self.columns.currentData())
+            settings.setValue(f"{self.key}/divisions", self.divisions.value())
+            if grid:
+                settings.setValue("grid/rows", self.row_count)
+            self.reset_tracks()
+            controller.save_active_state()
+            controller.refresh()
+
+        self.divisions.valueChanged.connect(resize_tracks)
+        self.columns.currentIndexChanged.connect(resize_tracks)
+        if grid:
+            self.rows.currentIndexChanged.connect(resize_tracks)
+
+    @property
+    def row_count(self):
+        return self.rows.currentData() if self.grid else 1
+
+    @property
+    def tracks_per_division(self):
+        return self.row_count * self.columns.currentData()
+
+    def reset_tracks(self):
+        self.selected_timelines.clear()
+        self.tracks = [[] for _ in range(self.tracks_per_division * self.divisions.value())]
+
+    def division_checkbox(self, division, settings):
+        key = f"{self.key}/render_division_{division}"
+        if division not in self.render_divisions:
+            self.render_divisions[division] = settings.value(key, True, type=bool)
+
+        def set_checked(checked):
+            self.render_divisions[division] = checked
+            settings.setValue(key, checked)
+
+        checkbox = QCheckBox()
+        checkbox.setAccessibleName(f"Render Division {division}")
+        checkbox.setChecked(self.render_divisions[division])
+        checkbox.toggled.connect(set_checked)
+        return checkbox
+
+    def track_name(self, index):
+        name = timeline_name(index)
+        if self.grid:
+            row, column = divmod(index % self.tracks_per_division, self.columns.currentData())
+            name += f" (R{row + 1} C{column + 1})"
+        return name
+
+    def rebalance(self, clips):
+        eligible = [clip for clip in clips if (clip.landscape if self.grid else clip.portrait)]
+        self.tracks = balance(eligible, track_count=self.tracks_per_division * self.divisions.value())
+
+
+class AssemblyControls(QWidget):
+    def __init__(self, controller):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         selection_groups = QHBoxLayout()
         layout.addLayout(selection_groups)
         self.timelines_group = QGroupBox("Timelines (All)")
@@ -181,30 +267,21 @@ class ThreeColumnAssembly(QWidget):
         self.sticky_clip_selections.toggled.connect(controller.set_sticky_clip_selections)
         clips_layout.addWidget(self.sticky_clip_selections)
         selection_groups.addWidget(self.clips_group, 1)
-        final_row = QGridLayout()
-        final_row.addWidget(controller.combine, 0, 0)
-        final_row.addWidget(QLabel("Columns"), 0, 1)
-        final_row.addWidget(self.columns, 0, 2)
-        final_row.addWidget(QLabel("Divisions"), 0, 3)
-        final_row.addWidget(self.divisions, 0, 4)
+        layout.addWidget(controller.combine)
         self.render_timelines = QCheckBox("Render interim timelines")
         self.render_timelines.setChecked(controller.settings.value("assembly/renderTimelines", True, type=bool))
         self.render_timelines.toggled.connect(
             lambda checked: controller.settings.setValue("assembly/renderTimelines", checked)
         )
         self.render_timelines.toggled.connect(controller.update_enabled)
-        final_row.addWidget(self.render_timelines, 1, 0, 1, 5)
+        layout.addWidget(self.render_timelines)
         self.remove_timelines = QCheckBox("Delete timelines after final render")
         self.remove_timelines.setChecked(controller.settings.value("assembly/removeTimelines", False, type=bool))
         self.remove_timelines.toggled.connect(
             lambda checked: controller.settings.setValue("assembly/removeTimelines", checked)
         )
-        final_row.addWidget(self.remove_timelines, 2, 0, 1, 5)
+        layout.addWidget(self.remove_timelines)
         controller.combine.toggled.connect(controller.update_enabled)
-        final_row.setColumnStretch(5, 1)
-        layout.addLayout(final_row)
-        self.divisions.valueChanged.connect(controller.divisions_changed)
-        self.columns.currentIndexChanged.connect(controller.columns_changed)
         self.keep_logs = QCheckBox("Keep logs between runs")
         layout.addWidget(self.keep_logs)
         export_row = QGridLayout()
@@ -230,9 +307,3 @@ class ThreeColumnAssembly(QWidget):
         export_row.addWidget(self.stop_button, 1, 1)
         export_row.setColumnStretch(0, 1)
         layout.addLayout(export_row)
-
-    def rebalance(self, clips, longest_first=False):
-        self.tracks = balance(
-            [clip for clip in clips if clip.portrait], longest_first=longest_first,
-            track_count=self.columns.currentData() * self.divisions.value()
-        )

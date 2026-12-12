@@ -4,9 +4,10 @@
 
 - Use **Add Videos**, Ctrl+O, or drag files and folders onto the window. Supported formats are MP4, MKV, MOV, AVI, and WebM; folder imports include immediate files only.
 - **Source videos** shows each filename. Hover to see the full path. **Aspect ratio** stays blank until **Create Timelines** scans the video. Completed scans are saved even if you stop early.
-- Column Assembly balances **Vertical** clips by duration. Square and wider videos appear as **Landscape** and remain available for preview and editing.
-- Choose three or four **Columns** and a **Divisions** count. Changing either clears the arrangement; use **Create Timelines** to rebuild it.
-- Each division has its own timelines and output. Uncheck a division to exclude it from rendering.
+- **Column Assembly** uses **Vertical** videos in three or four columns. **Grid Assembly** uses **Landscape** videos, including square videos. Both tabs share the same sources, preview, audio edits and output settings.
+- Choose **Rows** and **Columns** from 2 to 6 for a grid. Tracks fill each row from left to right. In a 2 × 3 grid, A–C fill the top row and D–F fill the bottom row. The next division starts at G. R2 C1 means row 2, column 1.
+- Choose **Divisions**, then **Create Timelines** to balance eligible videos by duration across all tracks in that tab. Changing dimensions or division count clears only that tab’s arrangement. Switching tabs preserves edits.
+- Each division has its own timelines and output. Populate every track to enable rendering. Only checked divisions are exported.
 - Select clips in the source list or timeline to preview them. Sticky selection allows multiple selections; **Select None** clears the corresponding selection.
 - Drag selected clips within their timeline, or use **Move Forward**, **Move Backward**, **Move to Start**, and **Move to End**.
 - Click unused timeline space to select a timeline. **Shortest First**, **Longest First**, and **Shuffle** affect selected timelines, or all timelines when none are selected.
@@ -18,7 +19,7 @@
 - Defaults are 1920 × 1080 at 30 fps, NVIDIA HEVC Main 10, Balanced/P4, and CQ 20. NVIDIA H.264 and CPU H.264 are also available.
 - Lower quality values produce higher-quality, larger files. NVIDIA CQ and CPU CRF use different scales.
 - Decoding and scaling default to CPU. Available hardware options depend on the GPU and FFmpeg build; select a compatible backend explicitly.
-- Clips scale proportionally and crop centrally to fill each column. Shorter timelines hold their last frame in the final assembly.
+- Clips scale proportionally and crop centrally to fill each column or grid cell. Shorter timelines hold their last frame in the final assembly.
 - **CPU filter threads** changes take effect after **Apply**; **Reset** restores the last applied value.
 
 ## Audio
@@ -37,7 +38,7 @@
 
 - Set **Project**, **Name format**, and **Output folder** in Output Settings. The default name is `{project}.Assembly.{date}.mp4`, with the export date formatted as `YYYY-MM-DD`.
 - **Render interim timelines** saves individual timeline files with letter suffixes such as `_A.mp4`.
-- **Create final assembly** produces a combined file ending in `_FINAL.mp4`. Multiple divisions use timeline-letter suffixes such as `_FINAL_ABC.mp4` and `_FINAL_DEF.mp4`.
+- **Create final assembly** produces a combined file ending in `_FINAL.mp4`. Multiple divisions use timeline-letter suffixes such as `_FINAL_ABC.mp4` and `_FINAL_DEF.mp4`. A second 2 × 3 grid division ends in `_FINAL_GHIJKL.mp4`.
 - Disable **Render interim timelines** to export each division directly to its final file. Keep **Create final assembly** enabled for this mode.
 - **Delete timelines after final render** removes a division’s intermediate files only after its final succeeds. Source videos are never deleted.
 - Existing output files appear in a replacement dialog before rendering. Cancel keeps them unchanged; **Replace files and continue** authorizes replacement of the listed outputs.
@@ -46,7 +47,7 @@
 
 ## Settings and updates
 
-- The source library, scanned metadata, arrangement, clip gains, and preferences persist in the application’s user configuration directory. Remove and re-add a changed source to rescan its video metadata.
+- The source library, scanned metadata, both arrangements, checked divisions, clip gains, and preferences persist in the application’s user configuration directory. Remove and re-add a changed source to rescan its video metadata.
 - **Settings → Appearance** changes the theme and icon. **View** reopens docks.
 - **Help → Install in File Explorer** adds per-user context-menu entries.
 - **Help → Check for Updates** downloads the latest stable installer. **Quit and install update** closes the app before starting Setup.

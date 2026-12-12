@@ -24,15 +24,18 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     controller.add_paths([preview_source, added])
     library = controller.library
     assert controller.assembler.tracks == [[], [], []]
-    assert controller.assembler.create_button.isEnabled()
-    controller.assembler.create_button.click()
-    controller.assembler.scan_stop_button.click()
+    assert controller.controls.create_button.isEnabled()
+    controller.controls.create_button.click()
+    controller.controls.scan_stop_button.click()
     qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
     assert library.topLevelItem(0).text(1) == "Vertical"
     assert library.topLevelItem(1).text(1) == ""
     assert library.topLevelItem(1).toolTip(0) == str(added)
-    controller.assembler.create_button.click()
+    controller.controls.create_button.click()
+    controller.assembler_tabs.setCurrentWidget(controller.grid_assembly)
     qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
+    assert not any(controller.grid_assembly.tracks)
+    controller.assembler_tabs.setCurrentWidget(controller.column_assembly)
     assert sum(map(len, controller.assembler.tracks)) == 2
     tracks = [list(track) for track in controller.assembler.tracks]
     duplicate = tmp_path / preview_source.name
@@ -41,21 +44,27 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     assert controller.assembler.tracks == tracks
     square = Clip(duplicate, 3, 120, 120, True)
     controller.clips[2] = square
-    controller.assembler.create_button.click()
+    controller.controls.create_button.click()
     assert controller.assembler.tracks == tracks
+    grid = controller.grid_assembly
+    controller.assembler_tabs.setCurrentWidget(grid)
+    controller.controls.create_button.click()
+    assert [clip for track in grid.tracks for clip in track] == [square]
+    controller.assembler_tabs.setCurrentWidget(controller.column_assembly)
     assert library.topLevelItem(2).text(1) == "Landscape"
     library.setCurrentItem(library.topLevelItem(2), 1)
     assert controller.preview.clip == square
     controller.remove_sources_button.click()
+    assert not any(grid.tracks)
     assert [source.path for source in controller.clips] == [preview_source, added]
-    assert controller.assembler.export_button.text() == "Render"
+    assert controller.controls.export_button.text() == "Render"
     controller.combine.setChecked(False)
-    assert controller.assembler.export_button.text() == "Render"
-    assert controller.assembler.stop_button.text() == "Stop"
-    assert controller.assembler.stop_button.property("buttonSize") == "large"
+    assert controller.controls.export_button.text() == "Render"
+    assert controller.controls.stop_button.text() == "Stop"
+    assert controller.controls.stop_button.property("buttonSize") == "large"
     controller.running = True
     controller.update_enabled()
-    assert not controller.assembler.create_button.isEnabled()
+    assert not controller.controls.create_button.isEnabled()
     controller.running = False
 
     controller.update_enabled()
@@ -107,7 +116,7 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     controller.timeline_clicked(event)
     assert controller.selected_clips == {clip, other}
     assert controller.preview.clip == other
-    controller.assembler.select_none_button.click()
+    controller.controls.select_none_button.click()
     assert not controller.selected_clips
     library.setCurrentItem(library.topLevelItem(0), 1)
     controller.move_selected_clips("end")
@@ -140,7 +149,7 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     with monkeypatch.context() as patch:
         export = Mock()
         patch.setattr(controller, "start_export", export)
-        controller.assembler.export_button.click()
+        controller.controls.export_button.click()
         export.assert_called_once()
     assert controller.remove_missing_button.text() == "Remove missing (1)"
     assert controller.remove_missing_button.isEnabled()
@@ -150,6 +159,33 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     assert controller.assembler.tracks == [[clip], [clip], [clip]]
     assert controller.remove_missing_button.text() == "Remove missing (0)"
     assert not controller.remove_missing_button.isEnabled()
+    controller.assembler_tabs.setCurrentWidget(grid)
+    grid.columns.setCurrentText("3")
+    grid.divisions.setValue(2)
+    controller.resolution.setCurrentIndex(1)
+    assert controller.column_assembly.tracks == [[clip], [clip], [clip]]
+    for i in range(24):
+        path = tmp_path / f"wide{i}.mp4"
+        path.hardlink_to(preview_source)
+        controller.clips.append(Clip(path, 0.5 if i < 12 else 0.2, 160, 90))
+    controller.controls.create_button.click()
+    grid.division_checkboxes[0].setChecked(False)
+    short, long = grid.tracks[9]
+    bar = next(bar for source, bar in grid.segment_bars if source == short)
+    drag = Mock()
+    drag.button.return_value = Qt.MouseButton.LeftButton
+    drag.isStart.return_value = drag.isFinish.return_value = True
+    view = grid.timeline.getViewBox()
+    drag.scenePos.return_value = view.mapViewToScene(QPointF(1.35, 2))
+    bar.mouseDragEvent(drag)
+    assert grid.tracks[9] == [long, short]
+    event.scenePos.return_value = view.mapViewToScene(QPointF(1, 1.4))
+    controller.timeline_clicked(event)
+    controller.controls.longest_button.click()
+    assert grid.tracks[10][0].duration == 0.5
+    assert grid.tracks[0][0].duration == 0.2
+    controller.assembler_tabs.setCurrentWidget(controller.column_assembly)
+    assert controller.assembler.division_checkboxes[0].isChecked()
     controller.settings.sync()
     restored = app.Application()
     qtbot.addWidget(restored.window)
@@ -161,9 +197,18 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
 
     assert restored.project_name.text() == "Regression project"
     assert restored.library.topLevelItem(0).text(1) == "Vertical"
-    assert restored.clips == [clip]
+    assert restored.clips == controller.clips
     assert restored.assembler.tracks == controller.assembler.tracks
+    restored.assembler_tabs.setCurrentWidget(restored.grid_assembly)
+    assert restored.assembler.tracks == grid.tracks
+    assert [box.isChecked() for box in restored.assembler.division_checkboxes] == [False, True]
+    assert restored.resolution.currentData() == [3840, 2160]
+    assert (restored.render_config().cell_width, restored.render_config().cell_height) == (1280, 1080)
+    restored.grid_assembly.rows.setCurrentText("3")
+    assert not any(restored.grid_assembly.tracks)
+    assert restored.column_assembly.tracks == controller.column_assembly.tracks
     restored.clear()
+    assert not any(restored.column_assembly.tracks)
     assert restored.clips == []
     assert not any(restored.assembler.tracks)
 
@@ -241,9 +286,9 @@ def test_two_divisions_render_independent_triples(
     controller.assembler.divisions.setValue(2)
     controller.assembler.columns.setCurrentText(str(columns))
     controller.combine.setChecked(combine)
-    controller.assembler.render_timelines.setChecked(render_timelines)
+    controller.controls.render_timelines.setChecked(render_timelines)
     config = RenderConfig(
-        column_width=60,
+        width=180,
         height=120,
         encoder="libx264",
         speed="fast",
@@ -260,7 +305,7 @@ def test_two_divisions_render_independent_triples(
     controller.clips = clips
     controller.normalization.setCurrentText("True Peak")
     controller.refresh()
-    controller.assembler.normalize_button.click()
+    controller.controls.normalize_button.click()
     qtbot.waitUntil(lambda: not controller.running, timeout=60000)
     measurements = dict(controller.normalization_cache)
     assert len(measurements) == 8
@@ -341,8 +386,8 @@ def test_direct_division_preserves_existing_interims(
     normalization = "True Peak"
     import json
 
-    controller.assembler.render_timelines.setChecked(False)
-    controller.assembler.remove_timelines.setChecked(True)
+    controller.controls.render_timelines.setChecked(False)
+    controller.controls.remove_timelines.setChecked(True)
     controller.combine.setChecked(True)
     audible = Clip(preview_source, 0.5, 60, 120, True)
     silent = Clip(preview_source, 0.2, 60, 120, False)
@@ -358,12 +403,12 @@ def test_direct_division_preserves_existing_interims(
     ])
     controller.classification_cache[key] = {"music": 0.99, "talking": 0.01}
     controller.refresh()
-    controller.assembler.classify_timelines_button.click()
+    controller.controls.classify_timelines_button.click()
     qtbot.waitUntil(lambda: not controller.running)
     assert controller.audio_muted == {str(music_path)}
     classification = dict(controller.classification_cache)
     config = RenderConfig(
-        column_width=60, height=120, encoder="libx264", normalization=normalization,
+        width=180, height=120, encoder="libx264", normalization=normalization,
         audio_muted=set(controller.audio_muted),
     )
     monkeypatch.setattr(controller, "render_config", lambda: config)
@@ -375,11 +420,11 @@ def test_direct_division_preserves_existing_interims(
     controller.analysis_workers.setValue(8)
     controller.normalization.setCurrentText(normalization)
     controller.refresh()
-    controller.assembler.normalize_button.click()
+    controller.controls.normalize_button.click()
     qtbot.waitUntil(lambda: not controller.running, timeout=15000)
     measurements = dict(controller.normalization_cache)
     assert len(measurements) == 2
-    controller.assembler.normalize_button.click()
+    controller.controls.normalize_button.click()
     assert not controller.running
     assert not controller.export_jobs
     assert controller.normalization_cache == measurements
@@ -435,30 +480,44 @@ def test_direct_division_preserves_existing_interims(
     assert [stream["codec_type"] for stream in data["streams"]] == ["video", "audio"]
     assert float(data["format"]["duration"]) == pytest.approx(1.2, abs=0.06)
 
+    grid = controller.grid_assembly
+    controller.assembler_tabs.setCurrentWidget(grid)
+    grid.columns.setCurrentText("3")
+    grid.divisions.setValue(2)
+    grid.tracks = [[audible] for _ in range(12)]
+    config = RenderConfig(width=192, height=120, rows=2, columns=3, encoder="libx264", audio_codec="none")
+    controller.refresh()
+    grid.division_checkboxes[0].setChecked(False)
+    controller.start_export(tmp_path / "grid.mp4")
+    controller.assembler_tabs.setCurrentWidget(controller.column_assembly)
+    qtbot.waitUntil(lambda: not controller.running, timeout=15000)
+    assert controller.render_task.future.exception() is None
+    assert list(tmp_path.glob("grid*.mp4")) == [tmp_path / "grid_FINAL_GHIJKL.mp4"]
+
 
 def test_render_protection_stop_and_failure(
     controller, preview_source, tmp_path, qtbot, monkeypatch
 ):
     controller.clips = [Clip(preview_source, 3, 60, 120, True)]
     controller.normalization.setCurrentText("True Peak")
-    assert not controller.assembler.normalization_stop_button.isEnabled()
-    controller.assembler.normalize_button.click()
+    assert not controller.controls.normalization_stop_button.isEnabled()
+    controller.controls.normalize_button.click()
     temporary = Path(controller.export_directory.name)
     assert controller.measurement_processes
-    assert controller.assembler.normalization_stop_button.isEnabled()
-    assert not controller.assembler.normalize_button.isEnabled()
-    controller.assembler.normalization_stop_button.click()
+    assert controller.controls.normalization_stop_button.isEnabled()
+    assert not controller.controls.normalize_button.isEnabled()
+    controller.controls.normalization_stop_button.click()
     qtbot.waitUntil(lambda: not controller.running, timeout=15000)
     assert controller.stop_requested
     assert not controller.measurement_processes
     assert not controller.normalization_cache
     assert not temporary.exists()
-    assert controller.assembler.normalize_button.isEnabled()
-    assert not controller.assembler.normalization_stop_button.isEnabled()
-    controller.assembler.normalize_button.click()
+    assert controller.controls.normalize_button.isEnabled()
+    assert not controller.controls.normalization_stop_button.isEnabled()
+    controller.controls.normalize_button.click()
     qtbot.waitUntil(lambda: not controller.running, timeout=15000)
     assert controller.normalization_cache
-    assert not controller.assembler.normalization_stop_button.isEnabled()
+    assert not controller.controls.normalization_stop_button.isEnabled()
 
     suffix = "_FINAL"
     with monkeypatch.context() as patch:
@@ -485,7 +544,7 @@ def test_render_protection_stop_and_failure(
 
     with monkeypatch.context() as patch:
         config = RenderConfig(
-            column_width=60,
+            width=180,
             height=120,
             encoder="libx264",
             speed="fast",
@@ -495,7 +554,7 @@ def test_render_protection_stop_and_failure(
         # Stopping the launcher left FFmpeg holding a segment open and the UI locked.
         # Retire after: first release containing this fix
         controller.combine.setChecked(True)
-        controller.assembler.render_timelines.setChecked(False)
+        controller.controls.render_timelines.setChecked(False)
         controller.assembler.tracks = [
             [Clip(preview_source, 3, 60, 120)] * 9 for _ in range(3)
         ]
@@ -510,14 +569,14 @@ def test_render_protection_stop_and_failure(
         controller.start_export(tmp_path / "stopped.mp4")
         temporary = Path(controller.export_directory.name)
         qtbot.waitUntil(lambda: controller.stage_seconds > 0, timeout=15000)
-        controller.assembler.stop_button.click()
+        controller.controls.stop_button.click()
         qtbot.waitUntil(lambda: not controller.running, timeout=15000)
         assert controller.render_task.future.done()
         assert not controller.running
         assert controller.render_panel.isEnabled()
         assert controller.library.isEnabled()
-        assert controller.assembler.export_button.isEnabled()
-        assert not controller.assembler.stop_button.isEnabled()
+        assert controller.controls.export_button.isEnabled()
+        assert not controller.controls.stop_button.isEnabled()
         assert controller.export_index == 0
         assert controller.export_directory is None
         assert not temporary.exists()
@@ -531,7 +590,7 @@ def test_render_protection_stop_and_failure(
         assert (tmp_path / "restarted_FINAL.mp4").exists()
         assert controller.export_directory is None
 
-    controller.assembler.render_timelines.setChecked(True)
+    controller.controls.render_timelines.setChecked(True)
     controller.combine.setChecked(False)
     controller.assembler.tracks = [
         [Clip(tmp_path / "missing.mp4", 1, 90, 160)] for _ in range(3)
