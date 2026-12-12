@@ -146,11 +146,12 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     controller.refresh()
     added.unlink()
     controller.output_folder.setText(str(tmp_path))
+    controller.filename_format.setText("{project}.Assembly.{aspect-ratio}{date}.mp4")
     with monkeypatch.context() as patch:
         export = Mock()
         patch.setattr(controller, "start_export", export)
         controller.controls.export_button.click()
-        export.assert_called_once()
+        export.assert_called_once_with(tmp_path / f"Regression project.Assembly.Vertical{app.date.today()}.mp4")
     assert controller.remove_missing_button.text() == "Remove missing (1)"
     assert controller.remove_missing_button.isEnabled()
     controller.remove_missing_button.click()
@@ -492,11 +493,13 @@ def test_direct_division_preserves_existing_interims(
     config = RenderConfig(width=192, height=120, rows=2, columns=3, encoder="libx264", audio_codec="none")
     controller.refresh()
     grid.division_checkboxes[0].setChecked(False)
-    controller.start_export(tmp_path / "grid.mp4")
+    controller.output_folder.setText(str(tmp_path))
+    controller.filename_format.setText("grid.{aspect}.{ratio}.mp4")
+    controller.controls.export_button.click()
     controller.assembler_tabs.setCurrentWidget(controller.column_assembly)
     qtbot.waitUntil(lambda: not controller.running, timeout=15000)
     assert controller.render_task.future.exception() is None
-    assert list(tmp_path.glob("grid*.mp4")) == [tmp_path / "grid_FINAL_GHIJKL.mp4"]
+    assert list(tmp_path.glob("grid*.mp4")) == [tmp_path / "grid.Landscape.Landscape_FINAL_GHIJKL.mp4"]
 
 
 def test_render_protection_stop_and_failure(

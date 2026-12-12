@@ -924,7 +924,10 @@ class Application(QObject):
             self.settings.value("output/format", "{project}.Assembly.{date}.mp4")
         )
         self.filename_format.setToolTip(
-            "{project}: project name; {date}: YYYY-MM-DD. _A, _B, _C and _FINAL are added automatically."
+            "{project}  Project name\n"
+            "{aspect-ratio}, {aspect}, {ratio}  Vertical (Column) or Landscape (Grid)\n"
+            "{date}  YYYY-MM-DD\n"
+            "Timeline and final suffixes are added automatically."
         )
         self.output_folder = QLineEdit(self.settings.value("output/folder", ""))
         self.output_browse = QPushButton("Browse...")
@@ -1627,9 +1630,14 @@ class Application(QObject):
                 "Export stopped: select an output folder in Output Settings."
             )
             return
-        filename = self.filename_format.text().format(
-            project=self.project_name.text(), date=date.today().isoformat()
-        )
+        aspect = "Landscape" if self.assembler.grid else "Vertical"
+        filename = self.filename_format.text().format_map({
+            "project": self.project_name.text(),
+            "aspect-ratio": aspect,
+            "aspect": aspect,
+            "ratio": aspect,
+            "date": date.today().isoformat(),
+        })
         self.start_export(Path(self.output_folder.text()) / filename)
 
     def source_audio_key(self, clip):
