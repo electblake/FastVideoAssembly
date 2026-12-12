@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Kept the Windows startup terminal hidden unless launched with `--debug` to show Qt Multimedia and FFmpeg diagnostics.
+
 ## [0.8.9] - 2026-10-27
 
 ### Added

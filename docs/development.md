@@ -2,9 +2,11 @@
 
 ## Run
 
-- Install Python 3.12+, uv, and FFmpeg/FFprobe 8+ on PATH.
+- Install Python 3.12+, uv 0.13.5, and FFmpeg/FFprobe 8+ on PATH.
+- For an environment created with uv 0.11.11, run `uv venv --allow-existing` with the pinned uv version to replace the console-based `pythonw.exe` launcher.
 - Install locked dependencies with `uv sync --locked`.
 - Launch with `uv run fastvideoassembly`; optional trailing arguments accept video and folder paths.
+- Add `--debug` to show Qt Multimedia and FFmpeg startup diagnostics in a Windows terminal.
 - Use `uv run fastvideoassembly -NoProfile` for default settings without reading or writing profile or session state.
 - Add `-Minimize` for a background smoke test: `uv run fastvideoassembly -NoProfile -Minimize`.
 - Programmatic callers can use `Application(no_profile=True, minimize=True)`.

@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import random
 import re
 import subprocess
@@ -2115,16 +2116,22 @@ class Application(QObject):
         return super().eventFilter(watched, event)
 
 
-def main():
-    no_profile = "-NoProfile" in sys.argv[1:]
-    minimize = "-Minimize" in sys.argv[1:]
-    paths = [arg for arg in sys.argv[1:] if arg not in ("-NoProfile", "-Minimize")]
+def main(ffmpeg="ffmpeg", ffprobe="ffprobe", launcher_module=integrations.APP_MODULE):
+    args = sys.argv[1:]
+    if "--debug" in args:
+        os.environ["QT_WIN_DEBUG_CONSOLE"] = "new"
+    else:
+        os.environ.pop("QT_WIN_DEBUG_CONSOLE", None)
+    paths = [arg for arg in args if arg not in ("-NoProfile", "-Minimize", "--debug")]
     if paths == ["--install-explorer"]:
-        return integrations.install()
-    app = QApplication(sys.argv)
+        return integrations.install(launcher_module)
+    app = QApplication([sys.argv[0], *paths])
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName(APP_NAME)
-    controller = Application(paths=paths, no_profile=no_profile, minimize=minimize)
+    controller = Application(
+        ffmpeg, ffprobe, paths=paths, launcher_module=launcher_module,
+        no_profile="-NoProfile" in args, minimize="-Minimize" in args,
+    )
     controller.window.show()
     return app.exec()
