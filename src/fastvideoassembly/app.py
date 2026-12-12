@@ -223,6 +223,10 @@ class Application(QObject):
         return self.assembler_tabs.currentWidget()
 
     def build_ui(self):
+        self.logo = QLabel()
+        self.logo.setAccessibleName(APP_NAME)
+        self.logo.setContentsMargins(4, 0, 4, 0)
+        self.window.menuBar().setCornerWidget(self.logo, Qt.Corner.TopLeftCorner)
         file_menu = self.window.menuBar().addMenu("&File")
         self.open_action = QAction("&Add Videos...", self)
         self.open_action.setShortcut(QKeySequence.StandardKey.Open)
@@ -1090,6 +1094,8 @@ class Application(QObject):
         )
         app.setWindowIcon(icon)
         self.window.setWindowIcon(icon)
+        size = self.logo.style().pixelMetric(QStyle.PixelMetric.PM_SmallIconSize)
+        self.logo.setPixmap(icon.pixmap(size, size))
         self.settings.setValue("appearance/theme", theme)
         self.settings.setValue("appearance/icon", self.icon.currentData())
         self.refresh()
