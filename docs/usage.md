@@ -3,7 +3,8 @@
 ## Import and arrange
 
 - Use **Add Videos**, Ctrl+O, or drag files and folders onto the window. Supported formats are MP4, MKV, MOV, AVI, and WebM; folder imports include immediate files only.
-- **Create Timelines** scans sources and balances portrait clips across columns by duration. Square and landscape clips stay in the source library.
+- **Source videos** shows each filename. Hover to see the full path. **Aspect ratio** stays blank until **Create Timelines** scans the video. Completed scans are saved even if you stop early.
+- Column Assembly balances **Vertical** clips by duration. Square and wider videos appear as **Landscape** and remain available for preview and editing.
 - Choose three or four **Columns** and a **Divisions** count. Changing either clears the arrangement; use **Create Timelines** to rebuild it.
 - Each division has its own timelines and output. Uncheck a division to exclude it from rendering.
 - Select clips in the source list or timeline to preview them. Sticky selection allows multiple selections; **Select None** clears the corresponding selection.

@@ -25,7 +25,11 @@ class Clip:
 
     @property
     def portrait(self):
-        return self.width / self.height < 1
+        return self.width < self.height
+
+    @property
+    def landscape(self):
+        return not self.portrait
 
 
 def video_paths(inputs):

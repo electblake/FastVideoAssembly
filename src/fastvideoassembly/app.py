@@ -43,10 +43,9 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGraphicsProxyWidget,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
@@ -56,6 +55,8 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStyle,
     QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
     QWidgetAction,
@@ -261,8 +262,17 @@ class Application(QObject):
         self.open_button = QPushButton("Add Videos")
         self.open_button.clicked.connect(self.open_folder)
         library_layout.addWidget(self.open_button)
-        self.library = QListWidget()
+        self.library = QTreeWidget()
         self.library.setAccessibleName("Source videos")
+        self.library.setHeaderLabels(["Filename", "Aspect ratio"])
+        self.library.setRootIsDecorated(False)
+        self.library.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.library.setTextElideMode(Qt.TextElideMode.ElideRight)
+        header = self.library.header()
+        header.setStretchLastSection(False)
+        header.setSectionsMovable(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.library.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
         self.library.setDefaultDropAction(Qt.DropAction.CopyAction)
         self.library.setAcceptDrops(True)
@@ -273,7 +283,6 @@ class Application(QObject):
             if self.settings.value("assembly/stickyClipSelections", True, type=bool)
             else QAbstractItemView.SelectionMode.SingleSelection
         )
-        self.library.currentRowChanged.connect(self.select_source)
         self.library.itemSelectionChanged.connect(self.select_source)
         library_layout.addWidget(self.library)
         self.remove_missing_button = QPushButton("Remove missing (0)")
@@ -1164,6 +1173,7 @@ class Application(QObject):
         if self.selected_clip == self.clips[index]:
             self.selected_clip = clip
         self.clips[index] = clip
+        self.update_source_item(self.source_items[path], clip)
         self.save_active_state()
         self.progress.setValue(self.progress.value() + 1)
         self.scan_completed += 1
@@ -1227,7 +1237,7 @@ class Application(QObject):
 
     @property
     def selected_clips(self):
-        return {item.data(Qt.ItemDataRole.UserRole) for item in self.library.selectedItems()}
+        return {item.data(0, Qt.ItemDataRole.UserRole) for item in self.library.selectedItems()}
 
     @property
     def target_timelines(self):
@@ -1249,21 +1259,30 @@ class Application(QObject):
         self.refresh()
         self.window.statusBar().showMessage("Ready")
 
+    def update_source_item(self, item, source):
+        item.setData(0, Qt.ItemDataRole.UserRole, source)
+        if isinstance(source, Clip):
+            item.setText(1, "Landscape" if source.landscape else "Vertical")
+
     def refresh(self):
         self.update_missing_sources()
         self.update_project_from_folder()
-        selected_paths = {
-            item.data(Qt.ItemDataRole.UserRole).path
-            for item in self.library.selectedItems()
-        }
+        selected_paths = {source.path for source in self.selected_clips}
         config = self.render_config()
         self.library.blockSignals(True)
         self.library.clear()
-        for clip in self.clips:
-            item = QListWidgetItem(clip.path.name)
-            item.setToolTip(str(clip.path))
-            item.setData(Qt.ItemDataRole.UserRole, clip)
-            self.library.addItem(item)
+        self.source_items = {}
+        for source in self.clips:
+            item = QTreeWidgetItem([source.path.name, ""])
+            item.setToolTip(0, str(source.path))
+            item.setToolTip(1, str(source.path))
+            self.update_source_item(item, source)
+            self.library.addTopLevelItem(item)
+            self.source_items[source.path] = item
+            if source.path in selected_paths:
+                item.setSelected(True)
+            if self.selected_clip is not None and source.path == self.selected_clip.path:
+                self.library.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
         self.library.blockSignals(False)
         durations = [
             sum(clip_duration(clip, config) for clip in track)
@@ -1353,42 +1372,28 @@ class Application(QObject):
             offset += group_width
         self.assembler.timeline.setYRange(-0.6, columns - 0.2, padding=0)
         self.assembler.timeline.setXRange(0, offset, padding=0.02)
-        self.library.blockSignals(True)
-        for row in range(self.library.count()):
-            item = self.library.item(row)
-            item.setSelected(item.data(Qt.ItemDataRole.UserRole).path in selected_paths)
-            if item.data(Qt.ItemDataRole.UserRole) == self.selected_clip:
-                self.library.setCurrentItem(item, QItemSelectionModel.SelectionFlag.NoUpdate)
-        self.library.blockSignals(False)
         self.select_clip(self.selected_clip, sync_source=False)
 
-    def select_source(self, row=None):
+    def select_source(self):
         items = self.library.selectedItems()
         current = self.library.currentItem()
         item = current if current in items else next(iter(items), None)
         self.select_clip(
-            item.data(Qt.ItemDataRole.UserRole) if item is not None else None,
+            item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None,
             sync_source=False,
         )
 
     def select_clip(self, clip, sync_source=True):
         self.selected_clip = clip
-        listings = [self.library] if sync_source else []
-        for listing in listings:
-            listing.blockSignals(True)
-            listing.clearSelection()
-            row = next(
-                (
-                    index
-                    for index in range(listing.count())
-                    if listing.item(index).data(Qt.ItemDataRole.UserRole) == clip
-                ),
-                -1,
-            )
-            listing.setCurrentRow(row)
-            if row >= 0:
-                listing.scrollToItem(listing.item(row))
-            listing.blockSignals(False)
+        if sync_source:
+            self.library.blockSignals(True)
+            self.library.clearSelection()
+            if clip is not None and clip.path in self.source_items:
+                item = self.source_items[clip.path]
+                self.library.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.ClearAndSelect
+                                            | QItemSelectionModel.SelectionFlag.Rows)
+                self.library.scrollToItem(item)
+            self.library.blockSignals(False)
         selected = self.selected_clips
         for source, bar in self.assembler.segment_bars:
             TimelineClipStyle.apply(bar, source in selected)
@@ -1452,10 +1457,7 @@ class Application(QObject):
         self.update_enabled()
 
     def remove_selected_clip(self):
-        paths = {
-            item.data(Qt.ItemDataRole.UserRole).path
-            for item in self.library.selectedItems()
-        }
+        paths = {source.path for source in self.selected_clips}
         self.clips = [clip for clip in self.clips if clip.path not in paths]
         self.assembler.tracks = [
             [clip for clip in track if clip.path not in paths]
@@ -1497,14 +1499,13 @@ class Application(QObject):
         if row in range(columns) and abs(point.y() - (columns - 1 - row + CLIP_Y_OFFSET)) <= CLIP_HEIGHT / 2:
             for column, start, end, clip in self.assembler.segment_bounds:
                 if column % columns == row and start <= point.x() < end:
-                    item = next(self.library.item(i) for i in range(self.library.count())
-                                if self.library.item(i).data(Qt.ItemDataRole.UserRole) == clip)
+                    item = self.source_items[clip.path]
                     self.library.blockSignals(True)
                     selected = not item.isSelected()
                     if not self.assembler.sticky_clip_selections.isChecked():
                         self.library.clearSelection()
                         selected = True
-                    self.library.setCurrentItem(item, QItemSelectionModel.SelectionFlag.NoUpdate)
+                    self.library.setCurrentItem(item, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
                     item.setSelected(selected)
                     self.library.blockSignals(False)
                     self.select_source()

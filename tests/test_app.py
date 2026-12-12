@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from ffmpeg import FFmpegError
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtMultimedia import QMediaPlayer
 
 from fastvideoassembly import app
@@ -18,22 +18,36 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     assert not controller.window.isActiveWindow()
     assert not controller.remove_missing_button.isEnabled()
 
-    controller.add_paths([preview_source])
-    qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
+    added = tmp_path / ("additional_" * 6 + ".mp4")
+    added.hardlink_to(preview_source)
+    controller.parallel_scanning.setChecked(False)
+    controller.add_paths([preview_source, added])
+    library = controller.library
     assert controller.assembler.tracks == [[], [], []]
     assert controller.assembler.create_button.isEnabled()
     controller.assembler.create_button.click()
+    controller.assembler.scan_stop_button.click()
     qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
-    tracks = [list(track) for track in controller.assembler.tracks]
-    added = tmp_path / "additional.mp4"
-    added.hardlink_to(preview_source)
-    controller.add_paths([added])
-    qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
-    assert len(controller.clips) == 2
-    assert controller.assembler.tracks == tracks
+    assert library.topLevelItem(0).text(1) == "Vertical"
+    assert library.topLevelItem(1).text(1) == ""
+    assert library.topLevelItem(1).toolTip(0) == str(added)
     controller.assembler.create_button.click()
     qtbot.waitUntil(lambda: not controller.loading, timeout=15000)
     assert sum(map(len, controller.assembler.tracks)) == 2
+    tracks = [list(track) for track in controller.assembler.tracks]
+    duplicate = tmp_path / preview_source.name
+    duplicate.hardlink_to(preview_source)
+    controller.add_paths([duplicate])
+    assert controller.assembler.tracks == tracks
+    square = Clip(duplicate, 3, 120, 120, True)
+    controller.clips[2] = square
+    controller.assembler.create_button.click()
+    assert controller.assembler.tracks == tracks
+    assert library.topLevelItem(2).text(1) == "Landscape"
+    library.setCurrentItem(library.topLevelItem(2), 1)
+    assert controller.preview.clip == square
+    controller.remove_sources_button.click()
+    assert [source.path for source in controller.clips] == [preview_source, added]
     assert controller.assembler.export_button.text() == "Render"
     controller.combine.setChecked(False)
     assert controller.assembler.export_button.text() == "Render"
@@ -51,7 +65,7 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     controller.clips = [clip]
     controller.assembler.tracks = [[clip], [], []]
     controller.refresh()
-    controller.library.setCurrentRow(0)
+    library.setCurrentItem(library.topLevelItem(0), 0)
     player = controller.preview.player
     qtbot.waitUntil(lambda: player.duration() > 0, timeout=15000)
     qtbot.waitUntil(
@@ -85,7 +99,17 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     controller.clips = [clip, other]
     controller.assembler.tracks = [[clip, other], [], []]
     controller.refresh()
-    controller.library.setCurrentRow(0)
+    event = Mock()
+    event.isAccepted.return_value = False
+    event.button.return_value = Qt.MouseButton.LeftButton
+    view = controller.assembler.timeline.getViewBox()
+    event.scenePos.return_value = view.mapViewToScene(QPointF(4, 2))
+    controller.timeline_clicked(event)
+    assert controller.selected_clips == {clip, other}
+    assert controller.preview.clip == other
+    controller.assembler.select_none_button.click()
+    assert not controller.selected_clips
+    library.setCurrentItem(library.topLevelItem(0), 1)
     controller.move_selected_clips("end")
     assert controller.assembler.tracks[0][-1] == clip
 
@@ -122,7 +146,7 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     assert controller.remove_missing_button.isEnabled()
     controller.remove_missing_button.click()
     assert controller.clips == [clip]
-    assert controller.library.count() == 1
+    assert library.topLevelItemCount() == 1
     assert controller.assembler.tracks == [[clip], [clip], [clip]]
     assert controller.remove_missing_button.text() == "Remove missing (0)"
     assert not controller.remove_missing_button.isEnabled()
@@ -136,6 +160,8 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     assert restored.music_gpu_threads.value() == 2
 
     assert restored.project_name.text() == "Regression project"
+    assert restored.library.topLevelItem(0).text(1) == "Vertical"
+    assert restored.clips == [clip]
     assert restored.assembler.tracks == controller.assembler.tracks
     restored.clear()
     assert restored.clips == []

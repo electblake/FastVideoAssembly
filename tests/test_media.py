@@ -35,6 +35,8 @@ def test_source_metadata_and_balancing(tmp_path):
         for i, (width, height) in enumerate([(60, 120), (120, 60), (120, 120)])
     ]
     assert {clip for track in balance(clips) for clip in track} == set(clips)
+    assert [clip.landscape for clip in clips] == [False, True, True]
+    assert Clip(Path("near-square.mp4"), 1, 119.99, 120).portrait
 
     clips = [
         Clip(Path(f"{n}.mp4"), n, 90, 160) for n in [1, 1, 3, 5, 8, 40, 600, 1200, 1975]
