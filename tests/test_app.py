@@ -176,10 +176,14 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     drag.button.return_value = Qt.MouseButton.LeftButton
     drag.isStart.return_value = drag.isFinish.return_value = True
     view = grid.timeline.getViewBox()
-    drag.scenePos.return_value = view.mapViewToScene(QPointF(1.35, 2))
+    # In division two, G H I sit directly above J K L.
+    drag.scenePos.return_value = view.mapViewToScene(QPointF(3.65, 0))
     bar.mouseDragEvent(drag)
     assert grid.tracks[9] == [long, short]
-    event.scenePos.return_value = view.mapViewToScene(QPointF(1, 1.4))
+    event.scenePos.return_value = view.mapViewToScene(QPointF(4.1, 1))
+    controller.timeline_clicked(event)
+    assert controller.preview.clip == grid.tracks[7][0]
+    event.scenePos.return_value = view.mapViewToScene(QPointF(4.1, 0.4))
     controller.timeline_clicked(event)
     controller.controls.longest_button.click()
     assert grid.tracks[10][0].duration == 0.5

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .assembly import balance, timeline_name
+from .assembly import balance
 from .timeline import TRACK_HEIGHT, move_clips
 
 
@@ -156,13 +156,6 @@ class AssemblyEditor(QWidget):
         checkbox.setChecked(self.render_divisions[division])
         checkbox.toggled.connect(set_checked)
         return checkbox
-
-    def track_name(self, index):
-        name = timeline_name(index)
-        if self.grid:
-            row, column = divmod(index % self.tracks_per_division, self.columns.currentData())
-            name += f" (R{row + 1} C{column + 1})"
-        return name
 
     def rebalance(self, clips):
         eligible = [clip for clip in clips if (clip.landscape if self.grid else clip.portrait)]

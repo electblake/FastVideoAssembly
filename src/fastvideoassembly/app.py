@@ -1314,19 +1314,45 @@ class Application(QObject):
         self.assembler.track_bounds = []
         offset = 0.0
         tracks_per_division = self.assembler.tracks_per_division
+        grid = self.assembler.grid
+        display_columns = self.assembler.columns.currentData() if grid else 1
+        display_rows = tracks_per_division // display_columns
+        if grid:
+            cell_width = max(1, math.ceil(max(durations)))
+            total_columns = display_columns * self.assembler.divisions.value()
+            timeline = self.assembler.timeline
+            label_width = self.assembler.fontMetrics().horizontalAdvance("AA - 999 clips - 00:00:00")
+            timeline.setMinimumWidth((label_width + 40) * total_columns)
+            pen = pg.mkPen(palette.mid().color())
+            for row in range(1, display_rows):
+                timeline.addItem(pg.InfiniteLine(row - 0.5, angle=0, pen=pen))
+            ticks = []
+            for index in range(total_columns):
+                left = index * cell_width
+                if index % display_columns:
+                    timeline.addItem(pg.PlotCurveItem(
+                        [left, left], [-0.5, display_rows - 0.5], pen=pen,
+                    ))
+                for step in range(4):
+                    seconds = step * cell_width / 4
+                    ticks.append((left + seconds, f"{seconds:g}"))
+            ticks.append((total_columns * cell_width, str(cell_width)))
+            timeline.getAxis("bottom").setTicks([ticks])
         heading_height = TRACK_HEIGHT / 2 - (CLIP_Y_OFFSET + CLIP_HEIGHT / 2)
         self.assembler.timeline.setMinimumHeight(
-            round(tracks_per_division * (self.assembler.fontMetrics().height() + 8) / heading_height
+            round(display_rows * (self.assembler.fontMetrics().height() + 8) / heading_height
                   + self.assembler.timeline.getAxis("bottom").height())
         )
         for group_start in range(0, len(self.assembler.tracks), tracks_per_division):
-            group_width = max(1, max(durations[group_start:group_start + tracks_per_division]))
+            if not grid:
+                cell_width = max(1, max(durations[group_start:group_start + tracks_per_division]))
+            group_width = cell_width * display_columns
             self.assembler.division_offsets.append(offset)
             division_heading = pg.TextItem(
                 f"Division {group_start // tracks_per_division + 1}",
                 color=palette.text().color(), anchor=(0.5, 0.5),
             )
-            division_heading.setPos(offset + group_width / 2, tracks_per_division - 0.35)
+            division_heading.setPos(offset + group_width / 2, display_rows - 0.35)
             self.assembler.timeline.addItem(division_heading)
             division = group_start // tracks_per_division + 1
             checkbox = self.assembler.division_checkbox(division, self.settings)
@@ -1341,29 +1367,31 @@ class Application(QObject):
                 self.assembler.dividers.append(divider)
             for column in range(group_start, group_start + tracks_per_division):
                 track = self.assembler.tracks[column]
-                y = tracks_per_division - 1 - column % tracks_per_division
-                background = pg.BarGraphItem(x0=offset, width=group_width, y=y, height=TRACK_HEIGHT)
+                row, col = divmod(column - group_start, display_columns)
+                y = display_rows - 1 - row
+                left = offset + col * cell_width
+                background = pg.BarGraphItem(x0=left, width=cell_width, y=y, height=TRACK_HEIGHT)
                 background.setZValue(-10)
                 TimelineTrackStyle.apply(background, column in self.assembler.selected_timelines)
                 self.assembler.timeline.addItem(background)
                 self.assembler.track_backgrounds.append(background)
-                self.assembler.track_bounds.append((column, offset, offset + group_width, y))
+                self.assembler.track_bounds.append((column, left, left + cell_width, y))
                 heading = pg.TextItem(
-                    f"{self.assembler.track_name(column)} - {len(track)} clips - {timestamp(durations[column])}",
+                    f"{timeline_name(column)} - {len(track)} clips - {timestamp(durations[column])}",
                     color=palette.text().color(), anchor=(0, 0.5),
                 )
                 heading.textItem.document().setDocumentMargin(8)
-                heading.setPos(offset, y + (CLIP_Y_OFFSET + CLIP_HEIGHT / 2 + TRACK_HEIGHT / 2) / 2)
+                heading.setPos(left, y + (CLIP_Y_OFFSET + CLIP_HEIGHT / 2 + TRACK_HEIGHT / 2) / 2)
                 self.assembler.timeline.addItem(heading)
                 self.assembler.track_labels.append(heading)
                 for number, (clip_start, clip_end, clip) in enumerate(clip_spans(track, config)):
-                    start = offset + clip_start
+                    start = left + clip_start
                     duration = clip_end - clip_start
                     bar = TimelineSegment(
                         self, self.assembler, column, number,
                         x0=start, width=duration, y=y + CLIP_Y_OFFSET, height=CLIP_HEIGHT,
                     )
-                    bar.setToolTip(f"{self.assembler.track_name(column)} - {clip.path.name} - {timestamp(duration)}")
+                    bar.setToolTip(f"{timeline_name(column)} - {clip.path.name} - {timestamp(duration)}")
                     self.assembler.timeline.addItem(bar)
                     self.assembler.segment_bars.append((clip, bar))
                     self.assembler.segment_bounds.append((column, start, start + duration, clip))
@@ -1372,7 +1400,7 @@ class Application(QObject):
                     label.setParentItem(bar)
                     label.setPos(start + duration / 2, y + CLIP_Y_OFFSET)
             offset += group_width
-        self.assembler.timeline.setYRange(-0.6, tracks_per_division - 0.2, padding=0)
+        self.assembler.timeline.setYRange(-0.6, display_rows - 0.2, padding=0)
         self.assembler.timeline.setXRange(0, offset, padding=0.02)
         self.select_clip(self.selected_clip, sync_source=False)
 
@@ -1493,11 +1521,10 @@ class Application(QObject):
         if self.running or self.loading or event.isAccepted() or event.button() != Qt.MouseButton.LeftButton:
             return
         point = self.assembler.timeline.getViewBox().mapSceneToView(event.scenePos())
-        tracks_per_division = self.assembler.tracks_per_division
-        row = tracks_per_division - 1 - round(point.y())
-        if row in range(tracks_per_division) and abs(point.y() - (tracks_per_division - 1 - row + CLIP_Y_OFFSET)) <= CLIP_HEIGHT / 2:
+        row_y = round(point.y())
+        if abs(point.y() - (row_y + CLIP_Y_OFFSET)) <= CLIP_HEIGHT / 2:
             for column, start, end, clip in self.assembler.segment_bounds:
-                if column % tracks_per_division == row and start <= point.x() < end:
+                if self.assembler.track_bounds[column][3] == row_y and start <= point.x() < end:
                     item = self.source_items[clip.path]
                     self.library.blockSignals(True)
                     selected = not item.isSelected()

@@ -5,7 +5,7 @@
 - Use **Add Videos**, Ctrl+O, or drag files and folders onto the window. Supported formats are MP4, MKV, MOV, AVI, and WebM; folder imports include immediate files only.
 - **Source videos** shows each filename. Hover to see the full path. **Aspect ratio** stays blank until **Create Timelines** scans the video. Completed scans are saved even if you stop early.
 - **Column Assembly** uses **Vertical** videos in three or four columns. **Grid Assembly** uses **Landscape** videos, including square videos. Both tabs share the same sources, preview, audio edits and output settings.
-- Choose **Rows** and **Columns** from 2 to 6 for a grid. Tracks fill each row from left to right. In a 2 × 3 grid, A–C fill the top row and D–F fill the bottom row. The next division starts at G. R2 C1 means row 2, column 1.
+- Choose **Rows** and **Columns** from 2 to 6 for a grid. Tracks fill each row from left to right. In a 2 × 3 grid, A–C fill the top row and D–F fill the bottom row. The next division starts at G.
 - Choose **Divisions**, then **Create Timelines** to balance eligible videos by duration across all tracks in that tab. Changing dimensions or division count clears only that tab’s arrangement. Switching tabs preserves edits.
 - Each division has its own timelines and output. Populate every track to enable rendering. Only checked divisions are exported.
 - Select clips in the source list or timeline to preview them. Sticky selection allows multiple selections; **Select None** clears the corresponding selection.
