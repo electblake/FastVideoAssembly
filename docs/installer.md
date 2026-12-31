@@ -4,7 +4,7 @@
 - Build with `uv run python packaging/build.py --iscc "C:\Users\shoji\AppData\Local\Programs\Inno Setup 6\ISCC.exe"`.
 - Outputs `dist/installer/FastVideoAssembly-<version>-windows-amd64-Setup.exe` and its SHA-256 file.
 - Setup downloads hash-verified private Python, uv, and FFmpeg versions pinned in `packaging/python.json`, `packaging/uv.json`, and `packaging/vendor.json`.
-- Installation requires internet access and creates per-user Start Menu and desktop shortcuts without changing PATH or system Python.
+- Installation requires internet access. On **Select Additional Tasks**, choose whether to create desktop and Start Menu shortcuts for the current user. Both are selected by default on a fresh install.
 - Setup installs `python-ffmpeg` and `pyee` from `uv.lock`. Upgrades replace the private source directory to remove obsolete modules; `uv sync` removes dependencies no longer in the lockfile.
 - Existing optional GPU runtimes receive the same hash-pinned `python-ffmpeg`, `pyee`, and `typing-extensions` versions. This step does not install a GPU runtime or change its Torch/model packages.
 - The application uses the independent `electblake.FastVideoAssembly` identity for installation and Explorer integration.

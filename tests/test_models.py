@@ -40,13 +40,19 @@ def test_model_workers_receive_saved_token(controller, preview_source, monkeypat
         assert arguments == ["-m", "fastvideoassembly.music_runtime", "download", device]
         setup_start(sys.executable, ["-c", (
             "import os; from huggingface_hub import get_token; "
-            "assert get_token() == 'test-saved-token'; print('Download worker authenticated')"
+            "assert get_token() == 'test-saved-token'; "
+            "print('Model files: 1/2', flush=True); input()"
         )])
 
     monkeypatch.setattr(controller.music_setup_process, "start", download)
     controller.download_music_model.click()
     assert not controller.models_panel.isEnabled()
+    # Model download previously showed no activity. Retire after: first release containing this fix
+    qtbot.waitUntil(lambda: "Model files: 1/2" in controller.log.toPlainText())
+    assert controller.progress.value() == 1 and controller.progress.maximum() == 2
+    controller.music_setup_process.write(b"\n")
     qtbot.waitUntil(lambda: not controller.running)
+    assert controller.log.toPlainText().endswith("Model downloaded")
     assert controller.music_setup_process.exitCode() == 0
     assert controller.models_panel.isEnabled()
 

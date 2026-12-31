@@ -37,13 +37,26 @@ def install_gpu_dependencies():
 
 def download_model(device):
     from huggingface_hub import snapshot_download
+    from tqdm import tqdm
+
+    class ActivityProgress(tqdm):
+        def display(self, msg=None, pos=None):
+            if self.unit == "B":
+                if self.n:
+                    print(f"{self.desc.rstrip(': ')}: {self.n / 1048576:.1f} MiB", flush=True)
+            else:
+                print(f"Model files: {self.n}/{self.total}", flush=True)
 
     cache = model_cache_path()
+    destination = cache if device == "cuda" else cpu_model_directory(cache)
+    print(f"Download destination: {destination}", flush=True)
     if device == "cuda":
-        snapshot_download(GPU_MODEL_ID, cache_dir=cache, allow_patterns=["*.json", "*.txt", "pytorch_model.bin"])
+        directory = snapshot_download(GPU_MODEL_ID, cache_dir=cache, tqdm_class=ActivityProgress,
+                                      allow_patterns=["*.json", "*.txt", "pytorch_model.bin"])
     else:
-        snapshot_download(MODEL_ID, cache_dir=cache, local_dir=cpu_model_directory(cache),
-                          allow_patterns=CPU_MODEL_FILES)
+        directory = snapshot_download(MODEL_ID, cache_dir=cache, local_dir=destination,
+                                      allow_patterns=CPU_MODEL_FILES, tqdm_class=ActivityProgress)
+    print(f"Model directory: {directory}", flush=True)
 
 
 def main():

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-31
+
+### Fixed
+
+- Fixed missing feedback from Download Model. Activity now shows the selected model, download destination, transfer progress, and completion or failure details.
+- Restored separate desktop and Start Menu shortcut checkboxes in Windows Setup. Both are selected by default on a fresh install.
+
 ## [0.9.4] - 2026-12-31
 
 ### Fixed

@@ -556,6 +556,7 @@ class Application(QObject):
         self.classifying_music = True
         self.update_enabled()
         self.log_dock.show()
+        self.log_dock.raise_()
         self.progress.setRange(0, 0)
         self.progress.setFormat("GPU dependencies - %p%" if operation == "install" else "Model download - %p%")
         self.window.statusBar().showMessage(
@@ -563,8 +564,9 @@ class Application(QObject):
         arguments = ["-m", "fastvideoassembly.music_runtime", operation]
         if operation == "download":
             arguments.append(self.music_device.currentData())
+            self.log.appendPlainText(f"Downloading {self.music_model.text()} for {self.music_device.currentText()}")
         environment = QProcessEnvironment.systemEnvironment()
-        environment.insert("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+        environment.insert("PYTHONUNBUFFERED", "1")
         environment.insert("PYTHONIOENCODING", "utf-8")
         if self.huggingface_token.text():
             environment.insert("HF_TOKEN", self.huggingface_token.text())
@@ -572,15 +574,30 @@ class Application(QObject):
         self.music_setup_process.start(sys.executable, arguments)
 
     def read_music_setup(self):
-        self.log.appendPlainText(bytes(self.music_setup_process.readAllStandardOutput()).decode())
+        while self.music_setup_process.canReadLine():
+            line = bytes(self.music_setup_process.readLine()).decode().rstrip("\r\n")
+            self.log.appendPlainText(line)
+            if self.music_setup_operation == "download" and (counts := re.fullmatch(r"Model files: (\d+)/(\d+)", line)):
+                completed, total = map(int, counts.groups())
+                self.progress.setRange(0, total)
+                self.progress.setValue(completed)
+                self.progress.setFormat("Model files: %v/%m")
 
     def music_setup_finished(self, exit_code, exit_status):
         self.read_music_setup()
+        tail = bytes(self.music_setup_process.readAllStandardOutput()).decode()
+        if tail:
+            self.log.appendPlainText(tail)
         self.running = False
         self.classifying_music = False
         self.progress.setRange(0, 1)
         self.progress.setValue(int(exit_code == 0))
         self.update_enabled()
+        if self.music_setup_operation == "download":
+            message = "Model downloaded" if exit_code == 0 else f"Model download failed (exit code {exit_code})"
+            self.progress.setFormat(message)
+            self.window.statusBar().showMessage(message)
+            self.log.appendPlainText(message)
         subprocess.CompletedProcess([self.music_setup_process.program(),
             *self.music_setup_process.arguments()], exit_code).check_returncode()
         self.window.statusBar().showMessage(
