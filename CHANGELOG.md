@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-31
+
+### Fixed
+
+- Fixed offline CPU audio classification reporting missing model files. Workers now read the downloaded files directly. When upgrading from the older cache layout, use **Download Model** once to populate the new directory.
+
 ## [0.9.3] - 2026-12-31
 
 ### Fixed

@@ -8,7 +8,7 @@ from pathlib import Path
 from platformdirs import user_cache_path, user_data_path
 
 from . import APP_NAME
-from .classification import CPU_MODEL_FILES, GPU_MODEL_ID, MODEL_ID
+from .classification import CPU_MODEL_FILES, GPU_MODEL_ID, MODEL_ID, cpu_model_directory
 
 
 def model_cache_path():
@@ -38,10 +38,12 @@ def install_gpu_dependencies():
 def download_model(device):
     from huggingface_hub import snapshot_download
 
-    model = GPU_MODEL_ID if device == "cuda" else MODEL_ID
-    files = ["*.json", "*.txt", "pytorch_model.bin"] if device == "cuda" else CPU_MODEL_FILES
-    snapshot_download(model, cache_dir=model_cache_path(),
-                      allow_patterns=files)
+    cache = model_cache_path()
+    if device == "cuda":
+        snapshot_download(GPU_MODEL_ID, cache_dir=cache, allow_patterns=["*.json", "*.txt", "pytorch_model.bin"])
+    else:
+        snapshot_download(MODEL_ID, cache_dir=cache, local_dir=cpu_model_directory(cache),
+                          allow_patterns=CPU_MODEL_FILES)
 
 
 def main():

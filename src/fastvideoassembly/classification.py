@@ -31,10 +31,13 @@ BACKGROUND_LABELS = ["environmental sounds", "silence"]
 WINDOW_SECONDS = 10
 
 
+def cpu_model_directory(cache_dir):
+    return Path(cache_dir).parent / MODEL_ID
+
+
 def create_classifier(device, precision, gpu_index, cache_dir):
     import numpy as np
     import torch
-    from huggingface_hub import snapshot_download
     from transformers import (
         ClapConfig,
         ClapModel,
@@ -57,9 +60,7 @@ def create_classifier(device, precision, gpu_index, cache_dir):
 
     import onnxruntime as ort
 
-    model_dir = Path(snapshot_download(
-        MODEL_ID, cache_dir=cache_dir, allow_patterns=CPU_MODEL_FILES, local_files_only=True,
-    ))
+    model_dir = cpu_model_directory(cache_dir)
 
     class OnnxClapModel(PreTrainedModel):
         config_class = ClapConfig
