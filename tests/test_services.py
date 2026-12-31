@@ -40,7 +40,8 @@ def test_classification_routing_cache_and_failures(
                     "-c",
                     (
                         "import sys,json; r=json.load(sys.stdin); "
-                        "[print(json.dumps(dict(key=c['key'],path=c['path'],score=dict(music=0.8,talking=0.1))),flush=True) for c in r['clips']]"
+                        "scores={'music':0.8,'talking':0.1}; "
+                        "[print(json.dumps(dict(key=c['key'],path=c['path'],score={k:scores[k] for k in r['labels']})),flush=True) for c in r['clips']]"
                     ),
                 ],
             )
@@ -64,18 +65,33 @@ def test_classification_routing_cache_and_failures(
         controller.music_threshold.setValue(0.9)
         controller.apply_music_threshold_button.click()
         assert not controller.audio_muted
+        controller.music_threshold.setValue(0.5)
+        controller.apply_music_threshold_button.click()
+        assert str(clip.path) in controller.audio_muted
+        controller.music_enabled.setChecked(False)
+        controller.apply_talking_threshold_button.click()
+        assert not controller.audio_muted
         controller.music_precision.setCurrentIndex(1)
         controller.music_gpu_threads.setValue(2)
         controller.classify_music()
         qtbot.waitUntil(lambda: not controller.running)
         assert requests[-1]["precision"] == "float32"
         assert requests[-1]["threads"] == 2
+        assert requests[-1]["labels"] == {"talking": "talking"}
+        controller.assembler.tracks[0] = [clip]
+        controller.update_enabled()
+        assert controller.controls.classify_timelines_button.isEnabled()
+        controller.talking_enabled.setChecked(False)
+        assert not controller.controls.classify_timelines_button.isEnabled()
+        controller.music_enabled.setChecked(True)
         controller.music_device.setCurrentIndex(0)
         controller.classify_music()
         qtbot.waitUntil(lambda: not controller.running)
         assert launches[-1][1] == ["-m", "fastvideoassembly.classification"]
         assert requests[-1]["threads"] == 8
+        assert requests[-1]["labels"] == {"music": "music"}
         assert len(controller.classification_cache) == 3
+        controller.talking_enabled.setChecked(True)
 
     controller.classification_cache.clear()
     controller.audio_muted.clear()

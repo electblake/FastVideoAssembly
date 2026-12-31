@@ -466,19 +466,6 @@ class Application(QObject):
             lambda: self.settings.setValue("music/gpu_precision", self.music_precision.currentData())
         )
         self.music_gpu_index.valueChanged.connect(lambda value: self.settings.setValue("music/gpu_index", value))
-        self.music_label = QLineEdit(self.settings.value("music/label", "music"))
-        form.addRow("Music:", self.music_label)
-        self.music_threshold = QDoubleSpinBox()
-        self.music_threshold.setRange(0, 1)
-        self.music_threshold.setSingleStep(0.05)
-        self.music_threshold.setValue(self.settings.value("music/threshold", 0.5, type=float))
-        self.music_threshold.setAccessibleName("Music classification threshold")
-        threshold_row = QHBoxLayout()
-        threshold_row.addWidget(self.music_threshold)
-        self.apply_music_threshold_button = QPushButton("Apply")
-        self.apply_music_threshold_button.clicked.connect(self.apply_music_threshold)
-        threshold_row.addWidget(self.apply_music_threshold_button)
-        form.addRow("Threshold:", threshold_row)
         self.music_threads = QSpinBox()
         self.music_threads.setRange(1, 2147483647)
         self.music_threads.setValue(self.settings.value("music/threads", 1, type=int))
@@ -490,11 +477,42 @@ class Application(QObject):
         self.music_gpu_threads.setAccessibleName("CUDA classification threads")
         form.addRow("CUDA threads:", self.music_gpu_threads)
         self.music_device_changed()
+        tabs = QTabWidget()
+        form.addRow(tabs)
+        music_tab = QWidget()
+        tabs.addTab(music_tab, "Music")
+        music_form = QFormLayout(music_tab)
+        self.music_enabled = QCheckBox("Enabled")
+        self.music_enabled.setChecked(self.settings.value("music/enabled", True, type=bool))
+        music_form.addRow(self.music_enabled)
+        self.music_enabled.toggled.connect(lambda value: self.settings.setValue("music/enabled", value))
+        self.music_enabled.toggled.connect(self.update_enabled)
+        self.music_label = QLineEdit(self.settings.value("music/label", "music"))
+        music_form.addRow("Candidate label", self.music_label)
+        self.music_threshold = QDoubleSpinBox()
+        self.music_threshold.setRange(0, 1)
+        self.music_threshold.setSingleStep(0.05)
+        self.music_threshold.setValue(self.settings.value("music/threshold", 0.5, type=float))
+        self.music_threshold.setAccessibleName("Music classification threshold")
+        threshold_row = QHBoxLayout()
+        threshold_row.addWidget(self.music_threshold)
+        self.apply_music_threshold_button = QPushButton("Apply")
+        self.apply_music_threshold_button.clicked.connect(self.apply_music_threshold)
+        threshold_row.addWidget(self.apply_music_threshold_button)
+        music_form.addRow("Threshold:", threshold_row)
         self.mute_music = QCheckBox("Mute music clips")
         self.mute_music.setChecked(self.settings.value("music/mute", True, type=bool))
-        form.addRow(self.mute_music)
+        music_form.addRow(self.mute_music)
+        talking_tab = QWidget()
+        tabs.addTab(talking_tab, "Talking")
+        talking_form = QFormLayout(talking_tab)
+        self.talking_enabled = QCheckBox("Enabled")
+        self.talking_enabled.setChecked(self.settings.value("talking/enabled", True, type=bool))
+        talking_form.addRow(self.talking_enabled)
+        self.talking_enabled.toggled.connect(lambda value: self.settings.setValue("talking/enabled", value))
+        self.talking_enabled.toggled.connect(self.update_enabled)
         self.talking_label = QLineEdit(self.settings.value("talking/label", "talking"))
-        form.addRow("Talking:", self.talking_label)
+        talking_form.addRow("Candidate label", self.talking_label)
         self.talking_threshold = QDoubleSpinBox()
         self.talking_threshold.setRange(0, 1)
         self.talking_threshold.setSingleStep(0.05)
@@ -505,10 +523,10 @@ class Application(QObject):
         self.apply_talking_threshold_button = QPushButton("Apply")
         self.apply_talking_threshold_button.clicked.connect(self.apply_music_threshold)
         talking_threshold_row.addWidget(self.apply_talking_threshold_button)
-        form.addRow("Threshold:", talking_threshold_row)
+        talking_form.addRow("Threshold:", talking_threshold_row)
         self.mute_talking = QCheckBox("Mute talking clips")
         self.mute_talking.setChecked(self.settings.value("talking/mute", False, type=bool))
-        form.addRow(self.mute_talking)
+        talking_form.addRow(self.mute_talking)
         self.talking_label.textChanged.connect(lambda value: self.settings.setValue("talking/label", value))
         self.talking_threshold.valueChanged.connect(lambda value: self.settings.setValue("talking/threshold", value))
         self.mute_talking.toggled.connect(lambda value: self.settings.setValue("talking/mute", value))
@@ -603,19 +621,40 @@ class Application(QObject):
         self.window.statusBar().showMessage(
             "GPU dependencies installed" if self.music_setup_operation == "install" else "Model downloaded")
 
+    def classification_labels(self):
+        labels = {}
+        if self.music_enabled.isChecked():
+            labels["music"] = self.music_label.text()
+        if self.talking_enabled.isChecked():
+            labels["talking"] = self.talking_label.text()
+        return labels
+
+    def classification_key(self, clip, labels):
+        if self.music_device.currentData() == "cuda":
+            model = ["music-gpu-v2", GPU_MODEL_ID, self.music_precision.currentData()]
+        else:
+            model = ["music-v2", MODEL_ID, MODEL_FILE]
+        return json.dumps([*model, WINDOW_SECONDS, labels, BACKGROUND_LABELS, self.source_audio_key(clip)])
+
+    def score_mutes_clip(self, score):
+        return ((self.music_enabled.isChecked() and self.mute_music.isChecked()
+                 and score["music"] >= self.music_threshold.value())
+                or (self.talking_enabled.isChecked() and self.mute_talking.isChecked()
+                    and score["talking"] >= self.talking_threshold.value()))
+
     def apply_music_threshold(self):
+        labels = self.classification_labels()
+        if not labels:
+            return
+        both = {"music": self.music_label.text(), "talking": self.talking_label.text()}
         for clip in self.clips:
             if isinstance(clip, Clip) and clip.has_audio:
-                key = json.dumps(["music-v2", MODEL_ID, MODEL_FILE, WINDOW_SECONDS,
-                                  {"music": self.music_label.text(), "talking": self.talking_label.text()}, BACKGROUND_LABELS, self.source_audio_key(clip)])
-                if self.music_device.currentData() == "cuda":
-                    key = json.dumps(["music-gpu-v2", GPU_MODEL_ID, self.music_precision.currentData(),
-                                      WINDOW_SECONDS, {"music": self.music_label.text(), "talking": self.talking_label.text()}, BACKGROUND_LABELS,
-                                      self.source_audio_key(clip)])
+                key = self.classification_key(clip, labels)
+                if len(labels) == 1 and key not in self.classification_cache:
+                    key = self.classification_key(clip, both)
                 if key in self.classification_cache:
                     path = str(clip.path)
-                    if ((self.mute_music.isChecked() and self.classification_cache[key]["music"] >= self.music_threshold.value())
-                            or (self.mute_talking.isChecked() and self.classification_cache[key]["talking"] >= self.talking_threshold.value())):
+                    if self.score_mutes_clip(self.classification_cache[key]):
                         self.audio_muted.add(path)
                     else:
                         self.audio_muted.discard(path)
@@ -624,6 +663,8 @@ class Application(QObject):
         self.update_enabled()
 
     def classify_music(self, timelines=False):
+        if not self.classification_labels():
+            return
         clips = (list(dict.fromkeys(clip for index in self.target_timelines
                                    for clip in self.assembler.tracks[index])) if timelines
                  else [clip for clip in self.clips if clip in self.selected_clips])
@@ -651,12 +692,7 @@ class Application(QObject):
     def prepare_classification(self):
         if self.classification_clips:
             clip = self.classification_clips.pop()
-            key = json.dumps(["music-v2", MODEL_ID, MODEL_FILE, WINDOW_SECONDS,
-                              {"music": self.music_label.text(), "talking": self.talking_label.text()}, BACKGROUND_LABELS, self.source_audio_key(clip)])
-            if self.music_device.currentData() == "cuda":
-                key = json.dumps(["music-gpu-v2", GPU_MODEL_ID, self.music_precision.currentData(),
-                                  WINDOW_SECONDS, {"music": self.music_label.text(), "talking": self.talking_label.text()}, BACKGROUND_LABELS,
-                                  self.source_audio_key(clip)])
+            key = self.classification_key(clip, self.classification_labels())
             if key in self.classification_cache:
                 self.apply_music_score(str(clip.path), self.classification_cache[key])
             else:
@@ -679,21 +715,19 @@ class Application(QObject):
         self.classification_process.setProcessEnvironment(environment)
         self.classification_process.start(sys.executable, arguments)
         self.classification_process.write(json.dumps({"ffmpeg": self.ffmpeg,
-            "labels": {"music": self.music_label.text(), "talking": self.talking_label.text()},
+            "labels": self.classification_labels(),
             "threads": self.music_gpu_threads.value() if self.music_device.currentData() == "cuda" else self.music_threads.value(), "clips": self.classification_pending,
             "device": self.music_device.currentData(), "precision": self.music_precision.currentData(),
             "gpu_index": self.music_gpu_index.value(), "cache_dir": str(model_cache_path())}).encode())
         self.classification_process.closeWriteChannel()
 
     def apply_music_score(self, path, score):
-        if ((self.mute_music.isChecked() and score["music"] >= self.music_threshold.value())
-                or (self.mute_talking.isChecked() and score["talking"] >= self.talking_threshold.value())):
+        if self.score_mutes_clip(score):
             self.audio_muted.add(path)
         self.classification_completed += 1
         self.progress.setValue(self.classification_completed)
-        self.log.appendPlainText(
-            f"{path}: {self.music_label.text()} {score['music']:.3f}, "
-            f"{self.talking_label.text()} {score['talking']:.3f}")
+        details = ", ".join(f"{label} {score[category]:.3f}" for category, label in self.classification_labels().items())
+        self.log.appendPlainText(f"{path}: {details}")
 
     def update_classification_progress(self):
         elapsed = monotonic() - self.classification_started
@@ -1673,7 +1707,7 @@ class Application(QObject):
         self.controls.shuffle_button.setEnabled(idle and scanned)
         self.music_panel.setEnabled(idle)
         self.models_panel.setEnabled(idle)
-        self.controls.classify_timelines_button.setEnabled(idle and any(
+        self.controls.classify_timelines_button.setEnabled(idle and bool(self.classification_labels()) and any(
             clip.has_audio for index in self.target_timelines for clip in self.assembler.tracks[index]))
         self.controls.classification_stop_button.setEnabled(
             self.running and self.classifying_music and self.classification_timer.isActive())

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-31
+
+### Added
+
+- Added separate Music and Talking tabs in Audio Classification. Enable either category or both, edit their candidate labels, and apply mute thresholds to cached scores.
+
 ## [0.9.5] - 2026-12-31
 
 ### Fixed
