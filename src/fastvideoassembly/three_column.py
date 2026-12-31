@@ -261,7 +261,7 @@ class AssemblyControls(QWidget):
         clips_layout.addWidget(self.sticky_clip_selections)
         selection_groups.addWidget(self.clips_group, 1)
         layout.addWidget(controller.combine)
-        self.render_timelines = QCheckBox("Render interim timelines")
+        self.render_timelines = QCheckBox("Save interim timeline files")
         self.render_timelines.setChecked(controller.settings.value("assembly/renderTimelines", True, type=bool))
         self.render_timelines.toggled.connect(
             lambda checked: controller.settings.setValue("assembly/renderTimelines", checked)

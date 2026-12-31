@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-31
+
+### Changed
+
+- Renamed the “Render interim timelines” checkbox to “Save interim timeline files.”
+
 ## [0.9.0] - 2026-12-11
 
 ### Added

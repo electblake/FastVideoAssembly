@@ -1,3 +1,11 @@
+# Linear project
+
+Use Linear project `f2126a04-2033-4a7f-a7ff-b10128f56f34` (FastVideoAssembly) for work in this repository.
+
+- Scope backlog searches and `$next-up` recommendations to this project. Other projects may be searched and read for context.
+- Set this project explicitly when creating issues. Verify project membership before updating an existing issue.
+- If a requested write targets an issue outside this project or would move an issue between projects, explain the scope conflict and skip that write.
+
 # Release instructions
 
 - Use the `gh-cli` skill and GitHub CLI (`gh`) to create, publish, and verify GitHub releases. Follow `docs/installer.md` for the build and release commands.

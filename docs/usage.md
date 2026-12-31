@@ -37,9 +37,9 @@
 ## Export
 
 - Set **Project**, **Name format**, and **Output folder** in Output Settings. The default name is `{project}.Assembly.{date}.mp4`, with the export date formatted as `YYYY-MM-DD`.
-- **Render interim timelines** saves individual timeline files with letter suffixes such as `_A.mp4`.
+- **Save interim timeline files** saves individual timeline files with letter suffixes such as `_A.mp4`.
 - **Create final assembly** produces a combined file ending in `_FINAL.mp4`. Multiple divisions use timeline-letter suffixes such as `_FINAL_ABC.mp4` and `_FINAL_DEF.mp4`. A second 2 × 3 grid division ends in `_FINAL_GHIJKL.mp4`.
-- Disable **Render interim timelines** to export each division directly to its final file. Keep **Create final assembly** enabled for this mode.
+- Disable **Save interim timeline files** to export each division directly to its final file. Keep **Create final assembly** enabled for this mode.
 - **Delete timelines after final render** removes a division’s intermediate files only after its final succeeds. Source videos are never deleted.
 - Existing output files appear in a replacement dialog before rendering. Cancel keeps them unchanged; **Replace files and continue** authorizes replacement of the listed outputs.
 - Stop retains completed and partial outputs and prevents later stages from starting.
