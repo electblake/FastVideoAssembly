@@ -8,7 +8,7 @@ from pathlib import Path
 from platformdirs import user_cache_path, user_data_path
 
 from . import APP_NAME
-from .classification import GPU_MODEL_ID, MODEL_FILE, MODEL_ID
+from .classification import CPU_MODEL_FILES, GPU_MODEL_ID, MODEL_ID
 
 
 def model_cache_path():
@@ -39,9 +39,9 @@ def download_model(device):
     from huggingface_hub import snapshot_download
 
     model = GPU_MODEL_ID if device == "cuda" else MODEL_ID
-    weights = "pytorch_model.bin" if device == "cuda" else MODEL_FILE
+    files = ["*.json", "*.txt", "pytorch_model.bin"] if device == "cuda" else CPU_MODEL_FILES
     snapshot_download(model, cache_dir=model_cache_path(),
-                      allow_patterns=["*.json", "*.txt", weights])
+                      allow_patterns=files)
 
 
 def main():

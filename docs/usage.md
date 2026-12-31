@@ -32,7 +32,7 @@
 - **Audio gain** in Preview overrides a clip’s automatic normalization after **Apply**. **Reset** discards unapplied edits; switching clips also discards them.
 - **Mute** silences a clip in preview and export. Clips without audio contribute silence.
 - Output audio uses AAC stereo at 48 kHz and 192 kb/s. AAC encoding may change measured peaks.
-- **Music Classification** scores music and talking with editable candidates and thresholds. Classify selected clips or timelines, then apply mute decisions. CPU inference uses ONNX; CUDA inference requires its separate dependencies and model downloads.
+- **Music Classification** scores music and talking with editable candidates and thresholds. For CPU classification, use **Download Model** once. CPU workers use the cached ONNX model offline. CUDA inference requires its separate dependencies and model downloads. Classify selected clips or timelines, then apply mute decisions.
 
 ## Export
 

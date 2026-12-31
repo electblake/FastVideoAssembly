@@ -25,6 +25,7 @@ ffmpeg_api.create_subprocess = partial(
 
 MODEL_ID = "Xenova/clap-htsat-unfused"
 MODEL_FILE = "onnx/model_fp16.onnx"
+CPU_MODEL_FILES = ["*.json", "*.txt", MODEL_FILE]
 GPU_MODEL_ID = "laion/clap-htsat-unfused"
 BACKGROUND_LABELS = ["environmental sounds", "silence"]
 WINDOW_SECONDS = 10
@@ -33,7 +34,7 @@ WINDOW_SECONDS = 10
 def create_classifier(device, precision, gpu_index, cache_dir):
     import numpy as np
     import torch
-    from huggingface_hub import hf_hub_download
+    from huggingface_hub import snapshot_download
     from transformers import (
         ClapConfig,
         ClapModel,
@@ -56,18 +57,22 @@ def create_classifier(device, precision, gpu_index, cache_dir):
 
     import onnxruntime as ort
 
+    model_dir = Path(snapshot_download(
+        MODEL_ID, cache_dir=cache_dir, allow_patterns=CPU_MODEL_FILES, local_files_only=True,
+    ))
+
     class OnnxClapModel(PreTrainedModel):
         config_class = ClapConfig
         main_input_name = "input_features"
         input_modalities = ("audio", "text")
 
         def __init__(self):
-            super().__init__(ClapConfig.from_pretrained(MODEL_ID, cache_dir=cache_dir))
+            super().__init__(ClapConfig.from_pretrained(model_dir))
             self._device_anchor = torch.nn.Parameter(torch.empty(0), requires_grad=False)
             options = ort.SessionOptions()
             options.intra_op_num_threads = 1
             self.session = ort.InferenceSession(
-                hf_hub_download(MODEL_ID, MODEL_FILE, cache_dir=cache_dir), sess_options=options,
+                model_dir / MODEL_FILE, sess_options=options,
                 providers=["CPUExecutionProvider"]
             )
 
@@ -80,7 +85,7 @@ def create_classifier(device, precision, gpu_index, cache_dir):
             )
             return ModelOutput(logits_per_audio=torch.from_numpy(np.asarray(logits)))
 
-    processor = ClapProcessor.from_pretrained(MODEL_ID, cache_dir=cache_dir)
+    processor = ClapProcessor.from_pretrained(model_dir)
     return pipeline(
         task="zero-shot-audio-classification", model=OnnxClapModel().eval(),
         tokenizer=processor.tokenizer, feature_extractor=processor.feature_extractor,

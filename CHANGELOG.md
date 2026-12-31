@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-31
+
+### Fixed
+
+- Fixed CPU audio classification failing to load the feature extractor after model download. Workers now load the processor and weights from the same local snapshot.
+
 ## [0.9.2] - 2026-12-31
 
 ### Fixed
