@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-31
+
+### Fixed
+
+- Fixed a startup crash when saved timelines referenced videos outside the current source library.
+
 ## [0.9.1] - 2026-12-31
 
 ### Changed

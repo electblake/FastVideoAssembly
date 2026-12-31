@@ -207,8 +207,9 @@ class Application(QObject):
             for index in range(self.settings.beginReadArray(f"{assembler.key}/timelines")):
                 self.settings.setArrayIndex(index)
                 assembler.tracks[index] = [
-                    scanned[Path(path)]
-                    for path in self.settings.value("paths", type=list)
+                    scanned[path]
+                    for path in map(Path, self.settings.value("paths", type=list))
+                    if path in scanned
                 ]
             self.settings.endArray()
         if minimize:

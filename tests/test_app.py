@@ -255,6 +255,9 @@ def test_edit_preview_and_profile_workflow(controller, preview_source, tmp_path,
     assert grid.tracks[0][0].duration == 0.2
     controller.assembler_tabs.setCurrentWidget(controller.column_assembly)
     assert controller.assembler.division_checkboxes[0].isChecked()
+    # A stale grid reference prevented startup. Retire after: first release containing this fix
+    grid_paths = [str(clip.path) for clip in grid.tracks[0]]
+    controller.settings.setValue(f"{grid.key}/timelines/1/paths", [*grid_paths, str(tmp_path / "removed.mp4")])
     controller.settings.sync()
     restored = app.Application()
     qtbot.addWidget(restored.window)
